@@ -23,7 +23,8 @@ keyboard has a matching test in `tests/` named `MANUAL: <command> — <example>`
 - **Generated values:** [`generate … --as`](#generate-a-uuid-hex-or-a-number) ·
   [`rotate`](#folio-rotate)
 - **Running commands:** [Feeding a command](#feeding-a-command-contract-store-and-namespaces) ·
-  [`exec`](#folio-exec) · [`shell`](#folio-shell) · [`check vars`](#folio-check-vars)
+  [`exec`](#folio-exec) · [`shell`](#folio-shell) · [`check vars`](#folio-check-vars) ·
+  [`vars ls`](#folio-vars-ls) · [`vars populate`](#folio-vars-populate)
 - **Tab completion:** [`completion`](#folio-completion)
 - **Moving the store:** [`backup`](#folio-backup) · [`restore`](#folio-restore) ·
   [`export`](#folio-export) · [`import`](#folio-import)
@@ -2283,6 +2284,95 @@ folio: check vars: bad.vars:5: ${HOME is not closed with }.
 ```
 
 Every mistake in every file is shown, not only the first; it fails when there is any.
+
+## `folio vars ls`
+
+Lists the items vars files name: every `@{name}`, wherever it is — in a fallback and in an
+`@{=…}` too — one name a line, each once, in the order the files name them. An `@{folder/*}` is
+listed as `folder/*`. `${…}` and constants are not items, and are not listed. Needs no store and
+reads nothing from one; a mistake in a file stops it, as in [`folio check vars`](#folio-check-vars).
+
+```
+folio vars ls <file>...
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-h`, `--help` | Show the options and stop. |
+
+### List them
+
+```bash
+# app.vars
+LOG_LEVEL=info
+DB_HOST=${DB_HOST:-localhost}
+DB_URL=postgres://@{db/user}:@{db/password}@${DB_HOST}/app
+DB_USER=@{db/user}
+@{=api/token}
+GH_TOKEN=@{gh/token:-@{gh/old-token}}
+@{atlassian/*}
+```
+
+```bash
+folio vars ls app.vars
+```
+
+```
+db/user
+db/password
+api/token
+gh/token
+gh/old-token
+atlassian/*
+```
+
+Whether each is in the store is what [`folio vars populate`](#folio-vars-populate) asks about, and
+[`folio exec --names --vars`](#check-a-vars-file-against-the-store-first) shows.
+
+## `folio vars populate`
+
+Adds to the store the items vars files name that it does not have yet. For each, in turn, it asks
+what it is — **A text**, **A secret**, or **Skip it** — then its value, as
+[`folio insert text`](#folio-insert-text) and [`folio insert secret`](#folio-insert-secret) ask for
+it (a secret twice, never shown). So a new machine, or a new member of the team, gets what a vars
+file needs from the file itself, with nothing to copy and nothing written in plain text.
+
+```
+folio vars populate <file>...
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-h`, `--help` | Show the options and stop. |
+
+- Items already in the store are left as they are, and not asked about.
+- An optional item — one with a fallback, a fallback itself, or an `@{=…}` — is asked about too,
+  and said to be optional; skip it when the fallback or the environment will do.
+- An `@{folder/*}` is not asked about: the names under it are not in the file. It is listed at
+  the end.
+- Stopped part way (Ctrl+C, or a secret typed differently the second time), what was added stays;
+  run it again to go on with the rest.
+
+### Add what is missing
+
+With the `app.vars` [above](#list-them) and a store that has `db/user`
+already:
+
+```bash
+folio vars populate app.vars
+```
+
+It asks about `db/password`, `api/token`, `gh/token` and `gh/old-token` in turn — the last three
+as optional — then ends with what it did:
+
+```
+✓ Added: 2 (texts: 1, secrets: 1)
+✓ Already in the store: 1
+✓ Skipped: 2
+Not asked about (a folder: the names under it are not in the file): atlassian/*
+```
+
+Run it again and only what was skipped is asked about.
 
 ## `folio completion`
 

@@ -115,12 +115,14 @@ EOF
 # --- Commands and options --------------------------------------------------------
 
 @test "completion: commands, the action first, then the kinds it is for" {
-    [ "$(words "")" = "init,path,backup,restore,export,import,ls,info,tag,note,find,grep,show,insert,edit,generate,rotate,rm,mv,cp,check,exec,shell,completion,version,help" ]
+    [ "$(words "")" = "init,path,backup,restore,export,import,ls,info,tag,note,find,grep,show,insert,edit,generate,rotate,rm,mv,cp,check,vars,exec,shell,completion,version,help" ]
     words "" >/dev/null ; [ "$how" = words ]
     [ "$(words sh)" = "show,shell" ]
     [ "$(words show "")" = "text,secret" ]
     [ "$(words show s)" = "secret" ]
     [ "$(words check "")" = "vars" ]
+    [ "$(words vars "")" = "check,ls,populate" ]
+    [ "$(words vars p)" = "populate" ]
 }
 
 @test "completion: kind first (folio text show) still completes a group's own commands" {
@@ -145,6 +147,8 @@ EOF
     [ "$(words show secret w)" = "web/deep/,web/github" ]
     [ "$(words mv text web/home "")" = "note,web/" ]
     words check vars "" >/dev/null ; [ "$how" = files ]
+    words vars ls "" >/dev/null ; [ "$how" = files ]
+    words vars populate "" >/dev/null ; [ "$how" = files ]
     words show secret --store-passphrase-fd "" >/dev/null ; [ "$how" = none ]
 }
 

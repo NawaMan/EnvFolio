@@ -6,6 +6,13 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
 
 ### Added
 
+- `folio vars ls <file>...` lists the items vars files name — every `@{name}`, a fallback's and an
+  `@{=…}`'s too, each once; an `@{folder/*}` as `folder/*`. Needs no store. See
+  [`folio vars ls`](MANUAL.md#folio-vars-ls).
+- `folio vars populate <file>...` asks for the items vars files name that the store does not have:
+  for each, a text, a secret, or skip it, then its value, as `insert text` / `insert secret` ask.
+  Items already there are left alone; optional ones are asked about too, and said to be optional.
+  See [`folio vars populate`](MANUAL.md#folio-vars-populate).
 - Vars files: `@{=name}` — the variable `name` is by its path when it is set, else the entry:
   `@{=gh/token}` is `${GH_TOKEN:-@{gh/token}}`, written once. On a line of its own it sets
   `GH_TOKEN`; in a value (`GITHUB_TOKEN=@{=gh/token}`) it still looks at `$GH_TOKEN`; with a

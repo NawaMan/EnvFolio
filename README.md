@@ -108,6 +108,37 @@ gets what without reading any value:
 folio exec --secrets --names gh aws -- ./release.sh
 ```
 
+## Learn it, step by step
+
+New to Folio? Try these in order. Each step is short, and links to where it is explained.
+
+1. **See what it is for.** Watch or read
+   [EnvFolio](https://nawaman.github.io/EnvFolio/ep001-envfolio-intro-article.html) (the
+   problem it solves), then [By design](https://nawaman.github.io/EnvFolio/ep002-by-design-article.html)
+   (how it is built, and why you can trust it).
+2. **Install it**, with its [dependencies](#dependencies). Check it with `folio version`.
+3. **Try it in a store of its own**, away from your own keys and store:
+   `export GNUPGHOME="$(mktemp -d)" FOLIO_STORE_DIR="$(mktemp -d)/store"`. Close the terminal to
+   leave it behind.
+4. **Make a store and put items in it**: `folio init`, `folio insert secret`, `folio insert text`
+   and `folio ls`, as in the [Quick start](#quick-start) and in
+   [Get started](https://nawaman.github.io/EnvFolio/ep003-get-started-article.html). See how a
+   [text and a secret](#texts-and-secrets) differ.
+5. **Run a command with them**: `folio exec` and `folio shell`. Use `--names` first, to see which
+   variable gets what without reading a value; add `--secrets` for the secrets. See
+   [Naming the variables](#naming-the-variables).
+6. **Write a vars file for a project**: the names your app needs and where each value comes from.
+   `folio check vars`, then `folio exec --names --vars`, then run it. The file holds no value, so
+   it can be committed. See [Vars files](#vars-files).
+7. **Take it to another machine**: `folio export` one locked file, and `folio exec --from` it where
+   there is no store; or keep the store in sync with git. See
+   [One contract, many environments](#one-contract-many-environments) and
+   [Syncing the store with git](#syncing-the-store-with-git).
+8. **Know what it protects, and what it does not**: [Security model](#security-model). Folio is
+   one bash script: read [`folio`](folio) itself.
+9. **Look up the rest** in [MANUAL.md](MANUAL.md): every command, with examples, and
+   `folio help <command>`.
+
 ## Texts and secrets
 
 | | Secret | Text |
@@ -145,6 +176,7 @@ no `+` — and takes one already in the store (from plain `pass`, say) as it is.
 | `folio exec` | Run a command with items as environment variables |
 | `folio shell` | Start a shell with items as environment variables |
 | `folio check vars` | Check how vars files are written |
+| `folio vars ls` / `populate` | List the items vars files name; ask for the ones the store does not have (a text or a secret?) |
 | `folio completion bash\|zsh` | Print the Tab completion script |
 | `folio help [command]`, `folio version` | Help and version |
 
@@ -199,6 +231,8 @@ REGION=@{aws/region:-${AWS_REGION}}       # with a fallback when the item is not
 
 ```bash
 folio check vars deploy.vars                      # check how it is written (no store needed)
+folio vars ls deploy.vars                         # the items it names
+folio vars populate deploy.vars                   # ask for the ones the store does not have
 folio exec --secrets --names --vars deploy.vars   # show where each variable would come from
 folio exec --secrets --vars deploy.vars -- ./deploy.sh
 ```
@@ -364,15 +398,70 @@ Texts are not `pass` entries: they are the `.txt` files next to the secrets.
 
 ## Development
 
-Folio is developed in a [CodingBooth](https://codingbooth.io) container that has every tool:
+Folio is one bash script, [`folio`](folio), with [bats](https://github.com/bats-core/bats-core)
+tests in `tests/`. It is developed in a [CodingBooth](https://codingbooth.io): a container with
+every tool in it (bash 3.2 and 5, `pass`, `gpg`, `bats`, `shellcheck`, `tmux`). On your machine
+you need only Docker, git and [`just`](https://just.systems). The first `just` command builds the
+booth, which takes a few minutes; after that each one starts in seconds.
 
-```bash
-just test-all                                  # every test, under bash 3.2 and bash 5
-./booth exec --run -- shellcheck folio install.sh tools/*.sh tests/test-all.sh
-```
+### The loop
 
-Read [AGENTS.md](AGENTS.md) for the conventions — bash 3.2, Linux and macOS, how secrets are
-handled, and how tests stay away from your real store.
+1. **Get the code**, and make a branch for your change:
+
+   ```bash
+   git clone https://github.com/NawaMan/EnvFolio.git && cd EnvFolio
+   git checkout -b my-change
+   ```
+
+2. **Change `folio`.** Read [AGENTS.md](AGENTS.md) first, for the rules: bash 3.2 (no bash 4
+   features), Linux and macOS both, and never a secret on a command line, in a file or on the
+   screen.
+3. **Try it by hand**, in the booth, in a store of its own. Tests and tries never touch your real
+   store or keys:
+
+   ```bash
+   ./booth shell --run                  # a shell in the booth; `exit` to leave
+   export GNUPGHOME="$(mktemp -d)" FOLIO_STORE_DIR="$(mktemp -d)/store"
+   ./folio init                         # this checkout's folio, not an installed one
+   ```
+
+4. **Test what you changed**, while you work: `just test tests/<area>` (a folder) or
+   `just test tests/<area>/<file>.bats`. The tests are a folder per area (`tests/vars/`,
+   `tests/exec/`, …). Add one for what you changed: each test makes its own throwaway store and
+   GPG home (see `test-helpers/`).
+5. **Lint**: `just lint` (`shellcheck` on every script).
+6. **Run everything** before you commit: `just test-all`, under bash 3.2 (what macOS ships) and
+   bash 5. It takes a while.
+7. **Update the docs with the code**: the command's help text in `folio` (Tab completion reads its
+   `Options:`), [MANUAL.md](MANUAL.md), this README where it says the same thing, and
+   `## Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+8. **Push your branch** and open a pull request. GitHub's _Check_ runs `shellcheck` and every
+   test on Linux (bash 5) and macOS (bash 3.2).
+
+### The `just` recipes
+
+`just` lists them in two groups:
+
+| Group | Recipe | For |
+| --- | --- | --- |
+| `develop` | `just test [paths]` | Some tests, or all, under bash 5: while you work |
+| | `just lint` | `shellcheck` on every script |
+| | `just test-all` | Every test under bash 3.2 and bash 5: before you commit |
+| | `just test-bash32`, `just test-bash5` | Every test under one bash |
+| `todo workflow` | `claude`, `pickup`, `start`, `ready`, `land`, `close`, `discuss` | The maintainer's own way of working with Claude Code and a todos app. They need its token in the store: you can leave them alone |
+
+### Where things are
+
+- `folio`: the whole tool. `install.sh`: the install script.
+- `tests/<area>/*.bats`: the tests; `tests/test-all.sh` runs them all. `test-helpers/`: the stores
+  and data they set up.
+- `tools/x-ray.sh`: shows how a file Folio wrote is locked and what it holds, never a secret value.
+- `.github/workflows/`: _Check_ (every push), _Release_, _Pages_. `site/`: the videos and
+  articles site, built from the EnvFolioPromotion repo.
+- `.booth/`: the booth's setup. [AGENTS.md](AGENTS.md): the conventions in full.
+
+A release is made by the maintainer with the _Release_ workflow; see
+[AGENTS.md → Releasing](AGENTS.md#releasing).
 
 ## Updating gpg for post-quantum keys
 

@@ -7,7 +7,7 @@
 # Usage: folio <command> [args...]        (`folio help` lists the commands)
 #   folio init | path | backup | restore | export | import
 #   folio ls | find | grep | show | insert | edit | generate | rm | mv | cp   text|secret
-#   folio check vars
+#   folio check vars | vars ls | vars populate
 #   folio tag add | rm | ls
 #   folio note set | edit | show | rm | ls
 #   folio ls | info | exec | shell | completion | version | help [command]
@@ -156,6 +156,8 @@ Help() {
         "secret mv")       secret-mv-help       ;;
         "secret cp")       secret-cp-help       ;;
         "vars check")      vars-check-help      ;;
+        "vars ls")         vars-ls-help         ;;
+        "vars populate")   vars-populate-help   ;;
         find|grep|show|insert|edit|generate|rm|mv|cp)
                            kinds-help "$*"      ;;
         *)                 echo "folio help: no help for '$*' yet." >&2 ; return 1 ;;
@@ -215,6 +217,8 @@ Commands:
   cp text           Copy a text
   cp secret         Copy a secret
   check vars        Check vars files (for exec and shell --vars) for mistakes
+  vars ls           List the items vars files name
+  vars populate     Ask for the items vars files name that the store does not have
   exec              Run a command with entries as environment variables
   shell             Start a shell with entries as environment variables
   completion        Print the Tab completion script for bash or zsh
@@ -5243,9 +5247,11 @@ function read-entry-value() {
 Vars() {
     local category="${1:-}" ; (( $# > 0 )) && shift
     case "$category" in
-        check) VarsCheck "$@" ;;
-        "")    echo "Usage: folio vars <check> [args...]" >&2 ; return 1 ;;
-        *)     echo "folio vars: unknown command: $category" >&2 ; return 1 ;;
+        check)    VarsCheck    "$@" ;;
+        ls)       VarsLs       "$@" ;;
+        populate) VarsPopulate "$@" ;;
+        "")       echo "Usage: folio vars <check|ls|populate> [args...]" >&2 ; return 1 ;;
+        *)        echo "folio vars: unknown command: $category" >&2 ; return 1 ;;
     esac
 }
 
@@ -5280,6 +5286,123 @@ VarsCheck() {
         fi
     done
     return $failed
+}
+
+# --- vars ls ------------------------------------------------------------------
+
+function vars-ls-help() {
+    cat <<'EOF'
+Usage: folio vars ls <file>...
+
+List the items vars files name — every @{name}, wherever it is, a fallback's and an @{=…}'s
+too — one name a line, each once, in the order the files name them. An @{folder/*} is listed as
+folder/*. Needs no store, and reads nothing from one: whether each is there is what
+`folio vars populate` asks about, and `folio exec --names --vars <file>` shows.
+
+Options:
+  -h, --help          Show this help and stop.
+EOF
+}
+
+# folio vars ls <file>...
+VarsLs() {
+    local file i
+    case ${1:-} in -h|--help) vars-ls-help ; return 0 ;; esac
+    (( $# > 0 )) || die "Usage: folio vars ls <file>..."
+    for file in "$@"; do read-vars-file "vars ls" "$file" ; done
+    vars-item-names
+    for (( i = 0; i < ${#VARS_ITEM_NAMES[@]}; i++ )); do
+        printf '%s\n' "${VARS_ITEM_NAMES[i]}"
+    done
+}
+
+# --- vars populate ----------------------------------------------------------------
+
+function vars-populate-help() {
+    cat <<'EOF'
+Usage: folio vars populate <file>...
+
+Add to the store the items vars files name that it does not have yet, asking about each in turn:
+is it a text or a secret (or skip it), then its value — a text as `folio insert text` asks for
+it, a secret as `folio insert secret` does (twice, not shown). Items already in the store are
+left as they are. An optional one (it has a fallback, or is one, or is an @{=…}) is asked about
+too, and said to be optional. An @{folder/*} is not asked about: the names under it are not in
+the file. Stopped part way, what was added stays; run it again to go on.
+
+Options:
+  -h, --help          Show this help and stop.
+EOF
+}
+
+# folio vars populate <file>...
+VarsPopulate() {
+    local file i name optional texts=0 secrets=0 there=0 skipped=0 unasked=()
+    case ${1:-} in -h|--help) vars-populate-help ; return 0 ;; esac
+    (( $# > 0 )) || die "Usage: folio vars populate <file>..."
+    for file in "$@"; do read-vars-file "vars populate" "$file" ; done
+    check-store
+    vars-item-names
+    for (( i = 0; i < ${#VARS_ITEM_NAMES[@]}; i++ )); do
+        name=${VARS_ITEM_NAMES[i]} optional=${VARS_ITEM_OPTIONAL[i]}
+        if [[ $name == */\* ]]; then unasked+=("$name") ; continue ; fi
+        if [[ -f $STORE_PATH/$name.txt || -f $STORE_PATH/$name.gpg ]]; then
+            there=$(( there + 1 ))
+            continue
+        fi
+        printf '\n' >&2
+        if (( optional )); then
+            info "$name is not in the store (optional: it has a fallback, is one, or is an @{=…})." >&2
+        else
+            info "$name is not in the store." >&2
+        fi
+        case $(ask-choice "What is $name?" "A text" "A secret" "Skip it") in
+            "A text")   TextInsert "$name"   || die "vars populate: $name was not added." ; texts=$(( texts + 1 )) ;;
+            "A secret") SecretInsert "$name" || die "vars populate: $name was not added." ; secrets=$(( secrets + 1 )) ;;
+            "Skip it")  skipped=$(( skipped + 1 )) ;;
+            *)          die "Cancelled." ;;
+        esac
+    done
+    printf '\n' >&2
+    show-answer "Added" "$(( texts + secrets )) (texts: $texts, secrets: $secrets)"
+    show-answer "Already in the store" "$there"
+    (( skipped == 0 )) || show-answer "Skipped" "$skipped"
+    if (( ${#unasked[@]} > 0 )); then
+        info "Not asked about (a folder: the names under it are not in the file): ${unasked[*]}" >&2
+    fi
+}
+
+# vars-item-names: VARS_ITEM_NAMES gets every item the vars files read so far name, each once, in
+# order — an @{name} line, every @{…} in a VAR=<value> (a fallback's too), an @{folder/*} as
+# folder/*; VARS_ITEM_OPTIONAL, 1 for one that is only ever optional (it has a fallback, is one, or
+# is an @{=…}), else 0. Only what is written is looked at: no store is needed.
+function vars-item-names() {
+    local i j name optional
+    VARS_ITEM_NAMES=() VARS_ITEM_OPTIONAL=()
+    for (( i = 0; i < ${#VARS_KIND[@]}; i++ )); do
+        if [[ ${VARS_KIND[i]} == *entries ]]; then
+            add-vars-item-name "${VARS_NAME[i]}" 0
+            continue
+        fi
+        SCAN_MODE=check
+        scan-value "${VARS_TEXT[i]}"
+        for (( j = 0; j < ${#SCAN_NAMES[@]}; j++ )); do
+            name=${SCAN_NAMES[j]} optional=${SCAN_OPTIONAL[j]}
+            add-vars-item-name "$name" "$optional"
+        done
+    done
+}
+
+# add-vars-item-name <name> <optional>: add it to VARS_ITEM_NAMES, unless it is there; named again
+# as needed (optional 0), it is needed.
+function add-vars-item-name() {
+    local k
+    for (( k = 0; k < ${#VARS_ITEM_NAMES[@]}; k++ )); do
+        if [[ ${VARS_ITEM_NAMES[k]} == "$1" ]]; then
+            (( $2 )) || VARS_ITEM_OPTIONAL[k]=0
+            return 0
+        fi
+    done
+    VARS_ITEM_NAMES+=("$1") VARS_ITEM_OPTIONAL+=("$2")
 }
 
 # --- Reading a vars file ------------------------------------------------------
@@ -5954,7 +6077,7 @@ function completion-args() {
         "secret generate")            echo "secret none" ;;
         "secret rotate")              echo secret ;;
         "secret mv"|"secret cp")      echo "secret secret" ;;
-        "vars check")                 echo "files..." ;;
+        "vars check"|"vars ls"|"vars populate") echo "files..." ;;
         *)                            return 1 ;;
     esac
 }
@@ -5999,19 +6122,23 @@ function complete-commands() {
             name=${names[i]} desc=${descs[i]}
             if [[ $name == *:* ]]; then
                 kind=${name%:*} action=${name#*:}
-                if [[ $kind == tag || $kind == note ]]; then
-                    # A group of its own, always typed first: `folio tag add`, `folio note set`.
+                if [[ $kind == tag || $kind == note ]] || [[ $kind == vars && $action != check ]]; then
+                    # A group of its own, always typed first: `folio tag add`, `folio note set`,
+                    # `folio vars ls` (`check vars` is also offered action first, below).
                     if   [[ $group == "$kind" ]]; then name=$action
                     elif [[ -n $group ]];         then continue
                     elif [[ $kind == tag ]];      then name=tag  desc="add|rm|ls"
-                    else                               name=note desc="set|edit|show|rm|ls"
+                    elif [[ $kind == note ]];     then name=note desc="set|edit|show|rm|ls"
+                    else                               name=vars desc="check|ls|populate"
                     fi
                 elif [[ $group == "$kind" ]];   then name=$action
                 elif [[ $group == "$action" ]]; then name=$kind
                 elif [[ -n $group || $singles == *" $action "* ]]; then continue   # ls: its own line
                 else
                     name=$action kinds=""
-                    for k in text secret vars; do [[ $kind_actions == *" $k:$action "* ]] && kinds+="${kinds:+|}$k" ; done
+                    for k in text secret vars; do
+                        [[ $kind_actions == *" $k:$action "* ]] && is-action-first "$action" "$k" && kinds+="${kinds:+|}$k"
+                    done
                     desc=$kinds
                 fi
             elif [[ -n $group ]]; then
