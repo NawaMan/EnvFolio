@@ -9,18 +9,37 @@ quiet        := "false"
 default:
     @just --list
 
-# Run every test under bash 3.2 and bash 5.
+# The recipes are in two groups. `develop`: test and lint, what anyone changing Folio needs (see
+# README → Development). `todo workflow`: the maintainer's own way of working with Claude and a
+# todos app; it needs the todos MCP token in the store (todos/mcp-token).
+
+# Run every test under bash 3.2 and bash 5, as CI does. Before you commit.
+[group('develop')]
 test-all: test-bash32 test-bash5
 
-# Run every test under bash 3.2, the minimum (the one macOS ships), from CodingBooth's `bash` template.
-# `use-bash 3.2` covers #!/bin/bash; the real 3.2 binary also goes first on PATH because the
-# /usr/bin/bash dispatcher (a dash script) drops exported functions, and bats needs `export -f`.
+# The tests named, or all, under bash 5, the same bash as test-bash5 (see there).
+# Run some tests while you work: `just test tests/vars`, `just test tests/vars/vars-ls.bats`.
+[group('develop')]
+test *paths:
+    {{run_in_booth}} bash -c 'd=$(mktemp -d) && ln -s /usr/bin/bash.distro "$d/bash" && export PATH="$d:/usr/bin:$PATH" && cd $HOME/code && bats --print-output-on-failure --recursive {{ if paths == "" { "tests" } else { paths } }}'
+
+# shellcheck on every script, as CI does.
+[group('develop')]
+lint:
+    {{run_in_booth}} shellcheck folio install.sh tools/*.sh tests/test-all.sh
+
+# `use-bash 3.2` (from CodingBooth's `bash` template) covers #!/bin/bash; the real 3.2 binary also
+# goes first on PATH because the /usr/bin/bash dispatcher (a dash script) drops exported functions,
+# and bats needs `export -f`.
+# Run every test under bash 3.2, the minimum (the one macOS ships).
+[group('develop')]
 test-bash32:
     {{run_in_booth}} use-bash 3.2 bash -c 'export PATH="$(dirname "$(readlink -f "$(command -v bash-3.2)")"):$PATH" && cd $HOME/code/tests && ./test-all.sh 3'
 
-# Run every test under bash 5, the one Linux ships. /usr/bin goes first for Ubuntu's gpg 2.4. The
-# distro bash is /usr/bin/bash.distro (behind the dispatcher, see test-bash32), so a one-link
-# folder puts it first on PATH as `bash`.
+# /usr/bin goes first for Ubuntu's gpg 2.4. The distro bash is /usr/bin/bash.distro (behind the
+# dispatcher, see test-bash32), so a one-link folder puts it first on PATH as `bash`.
+# Run every test under bash 5, the one Linux ships.
+[group('develop')]
 test-bash5:
     {{run_in_booth}} bash -c 'd=$(mktemp -d) && ln -s /usr/bin/bash.distro "$d/bash" && export PATH="$d:/usr/bin:$PATH" && cd $HOME/code/tests && ./test-all.sh 5'
 
@@ -34,6 +53,7 @@ test-bash5:
 # exits, if nothing would be lost, unless --worktree-keep. Only leading ones: later, they are
 # claude's (claude has a --worktree of its own).
 # Run Claude in the booth, with the todos MCP token (todos/mcp-token) loaded and its tools allowed.
+[group('todo workflow')]
 [positional-arguments]
 claude *args:
     #!/usr/bin/env bash
@@ -139,6 +159,7 @@ todo-step name mode prompt:
     exec just quiet={{quiet}} claude --worktree "$name" --worktree-keep "${args[@]}"
 
 # Pick up todo #N (any To do status) on a new worktree <N> or <N-word>: write the proposal into the todo, set Analyse.
+[group('todo workflow')]
 [positional-arguments]
 pickup name *words:
     #!/usr/bin/env bash
@@ -147,6 +168,7 @@ pickup name *words:
     exec just quiet={{quiet}} todo-step "$name" unattended "Step: pickup. Its status must be one of To do (TRIAGE … DEPENDING); otherwise say what it is and stop. Set it to ANALYSE. Then study the todo and the code read-only, and write the proposal AGENTS.md asks for (Problem · Diagnostic · Approach, the checkout being this worktree, any new dependency flagged) into the todo's description as its '## Plan' section, ending with the questions I need to answer, if any. Change no files but task-memory.md (start it with what you found) and commit nothing: 'just start' implements the plan once I agree (I adjust it with 'just discuss'). End with a short summary of the plan.${*:+ $*}"
 
 # Start the work on todo worktree <name> (Analyse): implement the plan and commit; status Working.
+[group('todo workflow')]
 [positional-arguments]
 start name *words:
     #!/usr/bin/env bash
@@ -155,6 +177,7 @@ start name *words:
     exec just quiet={{quiet}} todo-step "$name" unattended "Step: start. Its status must be ANALYSE, and its description must have a '## Plan' with no open questions; otherwise say what is missing and stop. The plan there is my approval of the proposal. Set the status to WORKING, implement the plan, run the checks that fit (shellcheck always; the bats tests it touches) and commit on this branch. If you get stuck on something the plan does not settle, write the question under '## Work log', keep WORKING, and stop. End with what you did.${*:+ $*}"
 
 # Get todo worktree <name> (Working) ready for you to test: close gaps, run all tests, commit; status Wait for testing.
+[group('todo workflow')]
 [positional-arguments]
 ready name *words:
     #!/usr/bin/env bash
@@ -163,6 +186,7 @@ ready name *words:
     exec just quiet={{quiet}} todo-step "$name" unattended "Step: ready. Its status must be WORKING; otherwise say what it is and stop. Audit this branch against the todo, its plan and AGENTS.md for gaps: tests that should exist, docs (README, MANUAL, CHANGELOG, help text, tab completion) not updated, experiments not concluded, accidental changes. Fill them, run shellcheck and just test-all, and commit on this branch. A test that fails the same way on main is not from this branch: name it and carry on. When all is in, set the status to WAIT_FOR_TESTING and log the test results under '## Work log'; if something of this branch still fails, keep WORKING and log why. Do not rebase, merge or change main. End with what you changed and the test results.${*:+ $*}"
 
 # Land todo worktree <name> (Wait for testing or Testing), on the host: rebase, merge, remove the worktree and branch; status Done.
+[group('todo workflow')]
 [positional-arguments]
 land name *words:
     #!/usr/bin/env bash
@@ -186,6 +210,7 @@ land name *words:
     exit "$rc"
 
 # Remove todo worktree <name> and its branch, on the host, never forced: for a todo that ended without land.
+[group('todo workflow')]
 [positional-arguments]
 close name:
     #!/usr/bin/env bash
@@ -219,6 +244,7 @@ close name:
     git branch -d "$name"
 
 # Discuss todo worktree <name> with Claude, interactively, at any status: adjust the plan or the code, set any status you name.
+[group('todo workflow')]
 [positional-arguments]
 discuss name *words:
     #!/usr/bin/env bash

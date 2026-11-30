@@ -93,7 +93,8 @@ green light** — it is a separate pre-edit check.
 
 ### How to run things
 
-- See in Justfiles first.
+- See in Justfiles first. The `develop` group: `just test [paths]` (some tests under bash 5,
+  while you work), `just lint` (shellcheck), `just test-all` (everything, bash 3.2 and 5).
 - The development is done within CodingBooth (a wrapper around a container). The booth will have
     all the toolchain needed.
 - Use `./booth exec --run -- <cmd>` for everything (Justfile will use the same technique).
