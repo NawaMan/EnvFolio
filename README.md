@@ -277,6 +277,22 @@ folio exec --from app2-prod.folio --secrets --vars server.vars --all -- ./deploy
 
 See [Feeding a command](MANUAL.md#feeding-a-command-contract-store-and-namespaces).
 
+## Running unattended
+
+For a job that runs while nobody is there to type the passphrase — a server kept running, a sync
+every hour, a backup at night — Folio asks once, then keeps the **values** (never the passphrase)
+in its memory and runs the command again and again:
+
+```bash
+folio exec --secrets --vars server.vars --restart --detach --log ~/server.log --pid-file ~/server.pid -- ./server
+folio exec --secrets gh --every 1h -- ./sync.sh
+folio exec --secrets db --cron '30 2 * * *' -- ./backup.sh
+```
+
+`--detach` goes on in the background; `kill -HUP <pid>` runs the command again at once, for a
+health check. See [Running unattended](MANUAL.md#running-unattended): what ends it, health checks,
+and a job started at boot with no one there.
+
 ## Security model
 
 What Folio does:

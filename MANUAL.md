@@ -32,6 +32,8 @@ keyboard has a matching test in `tests/` named `MANUAL: <command> — <example>`
   [Without a prompt](#passphrases-without-a-prompt) ·
   [Never asked, on a machine you trust](#never-asked-on-a-machine-you-trust) ·
   [Leave no passphrase behind](#leave-no-passphrase-behind)
+- **Unattended:** [Running unattended](#running-unattended) — a server kept running, a job every
+  hour or at set times, health checks, starting at boot
 - **Scripts:** [Just the output](#just-the-output) (`-q`, `--quiet`)
 
 ---
@@ -2319,7 +2321,7 @@ folio exec: runs in the background as pid 4242; its output and notes go to ~/ser
   then Folio ends.
 - **To run it again now:** `kill -HUP <pid>` ends the run going on (a TERM to the command) and
   starts it again at once, without a wait — with `--cron`, at the next time instead. This is what
-  a health check calls when the command no longer answers.
+  a health check calls when the command no longer answers (see [Health checks](#health-checks)).
 - **It is not ended with the terminal** it was started in: Folio goes on in a process group of
   its own, so the hang-up a closing terminal sends does not reach it. Logging out may still end
   it, where the system ends a user's processes then (systemd's `KillUserProcesses=yes`), and a
@@ -3155,6 +3157,119 @@ export FOLIO_FRESH_PASSPHRASE=1     # 0, or unset, to turn it off
   all.
 - It needs `gpg-connect-agent`, which comes with gpg. A command killed outright (`kill -9`) cannot
   make the agent forget.
+
+---
+
+## Running unattended
+
+A job that runs while nobody is there — a server kept running, a sync every hour, a backup at
+night — needs its items when there is no one to type the store key's passphrase. Folio never
+keeps the passphrase. It keeps the **values** instead: `folio exec` with
+[`--restart`](#run-it-again---restart), [`--every`](#run-it-every-so-often---every) or
+[`--cron`](#run-it-at-set-times---cron) asks for the passphrase once, reads every value, and then
+runs the command again and again, holding those values (and only those) in its memory, for as
+long as it runs. [`--detach`](#in-the-background---detach) lets it go on in the background.
+
+| The job | Run it with |
+| --- | --- |
+| A server that must keep running | `folio exec --restart --detach --log <file> … -- ./server` |
+| Something every so often | `folio exec --every 1h --detach --log <file> … -- ./sync.sh` |
+| Something at set times | `folio exec --cron '30 2 * * *' --detach --log <file> … -- ./backup.sh` |
+| A job started at boot, with no one there at all | an export locked to the machine's own key — [below](#started-at-boot-with-no-one-there) |
+
+A vars file keeps what the job gets to what it needs — every run gets every value Folio was
+started with:
+
+```bash
+folio exec --secrets --vars server.vars --restart \
+      --detach --log ~/server.log --pid-file ~/server.pid -- ./server
+```
+
+### What ends it
+
+Folio holds the values only while it runs. Whatever ends it — a reboot, an out-of-memory kill,
+`kill <pid>` — ends the job too, and someone has to start it again and type the passphrase. Also:
+
+- **Logging out**, on a Linux system set to end a user's processes then (systemd-logind's
+  `KillUserProcesses=yes`; most distributions leave it off). `loginctl enable-linger` keeps them.
+- **The terminal's end** does not end a `--detach`ed Folio. Without `--detach`, Folio ends with
+  its terminal: run it in `tmux` or `screen` to keep it.
+- **A changed value** in the store does not reach the job until Folio is started again.
+
+### Health checks
+
+Folio does not check that a server still answers — only that it still runs. A check stays outside
+Folio, and needs neither the passphrase nor any value: it only has to end the run, and Folio
+starts it again, with the values it holds.
+
+**From the outside**, with `--detach` and `--pid-file`: `kill -HUP` makes Folio end the run going
+on and start it again at once. A plain crontab line will do, as it needs no secret:
+
+```bash
+* * * * *  curl -fsS -m 5 http://localhost:8080/health > /dev/null || kill -HUP "$(cat ~/server.pid)"
+```
+
+Or monit, for example — have it only signal Folio, never start it (that would need the
+passphrase):
+
+```text
+check process server with pidfile /home/me/server.pid
+    if failed host localhost port 8080 protocol http request "/health"
+        then exec "/bin/sh -c 'kill -HUP $(cat /home/me/server.pid)'"
+```
+
+**From the inside**: make the command a small script that runs the server and a check next to it,
+and stops the server when the check fails; the script then ends, and `--restart` runs it again:
+
+```sh
+#!/bin/sh
+# run-server.sh: ./server, stopped when /health stops answering.
+./server & server=$!
+trap 'kill "$server" 2>/dev/null' TERM INT HUP
+( while sleep 30; do
+      curl -fsS -m 5 http://localhost:8080/health > /dev/null || { kill "$server" 2>/dev/null; exit; }
+  done ) &
+checker=$!
+wait "$server"; status=$?
+kill "$checker" 2>/dev/null
+exit "$status"
+```
+
+```bash
+folio exec --secrets --vars server.vars --restart --detach --log ~/server.log -- ./run-server.sh
+```
+
+The `trap` passes Folio's TERM on to the server, so stopping Folio stops it too.
+
+### Started at boot, with no one there
+
+A job that must start by itself — at boot, from systemd or launchd — has no one to type a
+passphrase, so it cannot open the store. Give it only what it needs, in an export locked to a key
+of the machine's own:
+
+```bash
+# on the machine, once: a key of its own, with no passphrase, and its public key
+gpg --batch --passphrase '' --quick-generate-key "job@machine" default default never
+gpg --armor --export job@machine > machine.asc
+# here: only what the job needs, locked to that key (to "a passphrase on the export's own key
+# too?", keep the default, no: nobody will be there to type it)
+folio export --secrets --vars job.vars --to machine.asc -o job.folio
+# on the machine, from the unit, at boot — no store, nothing asked:
+folio exec --from job.folio --secrets --vars job.vars -- ./job.sh
+```
+
+Anyone who can act as that machine's user can open `job.folio`, but it holds only the job's
+items, never the store or its key. Change a value: export it again. (Or name a passphrase file
+with [`FOLIO_STORE_PASSPHRASE_FILE`](#never-asked-on-a-machine-you-trust) — the whole store,
+then, for anyone who can read the file.)
+
+### What is exposed
+
+The values are in Folio's memory and in the command's environment while the job runs —
+anything that runs as you (or as root) can read both, as it could read the command's
+environment with a plain `folio exec`. Nothing is written to a file, the log included, unless the
+command itself prints a value. The passphrase is not kept anywhere: Folio has no way to read the
+store again, and needs none.
 
 ---
 

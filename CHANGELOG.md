@@ -28,6 +28,9 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
   stop it — with the command's output and the notes in the log. `kill <pid>` stops it;
   `kill -HUP <pid>` ends the run going on and starts it again at once, for a health check. See
   [In the background: --detach](MANUAL.md#in-the-background---detach).
+- MANUAL: [Running unattended](MANUAL.md#running-unattended) — which option for which job, what
+  ends it, health checks from outside (`kill -HUP`) and inside (a wrapper script), and a job
+  started at boot with an export locked to the machine's own key.
 
 ## 2.3.0 — 2026-12-10
 
