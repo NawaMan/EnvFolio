@@ -1722,7 +1722,8 @@ on a command line, into a file, or on the screen.
 folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
            [--tag <tag>]... [--use <@namespace>]... [--vars <file>]... [--store-passphrase-fd <n>]
            [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]
-           [--restart|--restart-on-failure [--restart-delay <seconds>] | --every <interval>]
+           [--restart|--restart-on-failure [--restart-delay <seconds>]
+            | --every <interval> | --cron <expression>]
            <entry>... -- <command> [<arg>...]
 ```
 
@@ -1745,6 +1746,7 @@ folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
 | `--restart-on-failure` | The same, only when it exits with a status other than 0; a 0 ends it. |
 | `--restart-delay <seconds>` | With `--restart` or `--restart-on-failure`: the first wait before a run again, 1 by default. It doubles after each run shorter than 10 seconds, up to 60 (or `<seconds>`, if more), and is `<seconds>` again after a longer one. |
 | `--every <interval>` | Run the command again `<interval>` after each run ends, whatever its status: a number of seconds, or with `s`, `m`, `h` or `d` after it (`90`, `30m`, `1h`, `1d`). Not with `--restart` or `--restart-on-failure`. See [Run it every so often: --every](#run-it-every-so-often---every). |
+| `--cron <expression>` | Run the command at the times a cron expression says, as in a crontab: `'*/15 9-17 * * mon-fri'`, `@daily`. Only one of `--restart`, `--restart-on-failure`, `--every` and `--cron`. See [Run it at set times: --cron](#run-it-at-set-times---cron). |
 | `-h`, `--help` | Show the options and stop. Works without a store. |
 
 An `<entry>` is one of:
@@ -1816,7 +1818,7 @@ passphrase. **All or nothing:** every entry is checked and read before the comma
 fails, the command does not run and Folio exits 1.
 
 **The command** replaces Folio (`exec`), so its exit status, signals and input/output are its own
-(with `--restart` or `--every`, Folio stays, to run it again: see [Run it again:
+(with `--restart`, `--every` or `--cron`, Folio stays, to run it again: see [Run it again:
 --restart](#run-it-again---restart)).
 It gets the caller's environment plus the loaded variables, which override any of the same name.
 Folio's own `PASSWORD_STORE_DIR` is not passed on: the caller's value is put back, or it is unset.
@@ -2251,6 +2253,45 @@ there.
   hour starts 70 minutes after the last one started.
 - A run that fails is said in the notes, and the next one comes as usual, `<interval>` later.
 - The first run is at once, when Folio starts.
+
+### Run it at set times: --cron
+
+```bash
+folio exec --secrets --cron '30 2 * * *' db -- ./backup.sh        # at 02:30 every day
+folio exec --cron '*/15 9-17 * * mon-fri' web -- ./check.sh        # every 15 minutes, office hours
+```
+
+Runs the command at the times a cron expression says, as a crontab line does — but with the
+entries as environment variables, the passphrase asked once, at the start, and the values kept in
+Folio's memory, as with `--restart` above (the notes, stopping it, a command that is not there).
+
+The expression is five fields, **minute hour day month weekday**, quoted so the shell leaves the
+`*` alone:
+
+| Field | Values | Names |
+| --- | --- | --- |
+| minute | 0–59 | |
+| hour | 0–23 | |
+| day of the month | 1–31 | |
+| month | 1–12 | `jan` … `dec` |
+| day of the week | 0–7, Sunday 0 or 7 | `sun` … `sat` |
+
+Each field is `*` (every value), a number, a range (`9-17`), a step (`*/15`; `0-30/10`; `5/10`,
+from 5 to the end), or a list of them (`1,15`, `mon-fri,sun`). A range runs upwards: as `sun` is
+0, Monday to Sunday is `mon-7` (or `*`), not `mon-sun`. Or the whole expression is one of
+`@hourly` (`0 * * * *`), `@daily` or `@midnight` (`0 0 * * *`), `@weekly` (`0 0 * * 0`),
+`@monthly` (`0 0 1 * *`), `@yearly` or `@annually` (`0 0 1 1 *`).
+
+- **Cron's rule for the day:** when both the day of the month and the day of the week are given
+  (neither starts with `*`), a day that matches either one is enough: `0 9 1 * mon` runs on the
+  1st and on every Monday.
+- **Local time**, as `date` gives it. On a day the clock changes (summer time), a time the
+  change skips does not run, and a time it brings twice may run twice.
+- **The first run** waits for the first time the expression says; Folio says so when it starts.
+- **One run at a time:** a time that comes while a run is still going is skipped. A machine that
+  sleeps through a time skips it too: nothing is caught up.
+- An expression that is not one is refused before any value is read, saying what one looks like.
+  Not taken: `@reboot`, a seconds field, and other schedulers' `L`, `W` and `#`.
 
 ---
 

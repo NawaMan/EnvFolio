@@ -17,6 +17,11 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
   `<interval>` after each run ends, whatever its status — like cron, with the passphrase asked once
   and the values kept in Folio's memory, as `--restart` does. See
   [Run it every so often: --every](MANUAL.md#run-it-every-so-often---every).
+- `folio exec --cron <expression>`: run the command at the times a cron expression says, as a
+  crontab line does (`'30 2 * * *'`, `'*/15 9-17 * * mon-fri'`, `@daily`) — with the passphrase
+  asked once and the values kept in Folio's memory. Five fields with `*`, numbers, ranges, steps,
+  lists and names, or `@hourly` … `@yearly`; cron's either-day rule; one run at a time. See
+  [Run it at set times: --cron](MANUAL.md#run-it-at-set-times---cron).
 
 ## 2.3.0 — 2026-12-10
 

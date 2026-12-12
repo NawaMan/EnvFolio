@@ -4434,7 +4434,8 @@ Usage: folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--pl
                   [--tag <tag>]... [--use <@namespace>]... [--vars <file>]...
                   [--store-passphrase-fd <n>]
                   [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]
-                  [--restart|--restart-on-failure [--restart-delay <seconds>] | --every <interval>]
+                  [--restart|--restart-on-failure [--restart-delay <seconds>]
+                   | --every <interval> | --cron <expression>]
                   <entry>... -- <command> [<arg>...]
 
 Run a command with entries from the store as environment variables. Texts load by default;
@@ -4475,7 +4476,9 @@ that lasted less than 10 seconds (up to a minute), and says on stderr when each 
 ends. Ctrl-C, or a TERM or HUP to Folio, sends the command a TERM, waits for it to end, and stops;
 Folio then exits with the command's status. A command that is not there stops it at once.
 With --every <interval>, it is the same, but the command runs again <interval> after each run
-ends, whatever its status — like cron, with one run at a time.
+ends, whatever its status — like cron, with one run at a time. With --cron <expression>, it runs
+at the times a cron expression says (local time), the first run too, and one at a time: a time
+that comes while a run is still going is skipped.
 
 Options:
   -s, --secrets       Also load secrets.
@@ -4524,6 +4527,9 @@ Options:
                       60 (or <seconds>, if more), and is back to <seconds> after a longer one.
   --every <interval>  Run the command again <interval> after each run ends: a number of seconds,
                       or with s, m, h or d after it (90, 30m, 1h, 1d).
+  --cron <expression> Run the command at the times a cron expression says: five fields, minute
+                      hour day month weekday, as in a crontab ('*/15 9-17 * * mon-fri'), or
+                      @hourly, @daily, @weekly, @monthly or @yearly.
   -h, --help          Show this help and stop.
 HELP
 }
@@ -4587,9 +4593,9 @@ function exec-with-entries() {
     # The entries, --all (""), --use (--use=<@namespace>) and --tag (--tag=<tag>) in the order
     # typed: the last one wins.
     local how=$1 secrets=0 only_names=0 debug=0 confirm=0 dashes=0 from_file="" passphrase_fd="" key_passphrase_fd="" entries=() arg
-    # --restart (always), --restart-on-failure (on-failure) or --every (every); --every's
-    # interval as typed; --restart-delay's seconds.
-    local repeat="" every="" restart_delay=""
+    # --restart (always), --restart-on-failure (on-failure), --every (every) or --cron (cron);
+    # --every's interval or --cron's expression, as typed; --restart-delay's seconds.
+    local repeat="" repeat_value="" restart_delay=""
     shift
     while (( $# > 0 )); do
         arg=$1 ; shift
@@ -4601,15 +4607,16 @@ function exec-with-entries() {
             --debug)      debug=1 ;;
             --confirm)    debug=1 confirm=1 ;;
             --plain)      PLAIN=1 ;;
-            --restart|--restart-on-failure|--every|--every=*)
+            --restart|--restart-on-failure|--every|--every=*|--cron|--cron=*)
                           [[ -z $repeat ]] \
-                              || die "$how: only one of --restart, --restart-on-failure and --every."
+                              || die "$how: only one of --restart, --restart-on-failure, --every and --cron."
                           case $arg in
                               --restart)            repeat=always ;;
                               --restart-on-failure) repeat="on-failure" ;;
-                              --every=*)            repeat=every every=${arg#*=} ;;
+                              --every=*)            repeat=every repeat_value=${arg#*=} ;;
+                              --cron=*)             repeat=cron  repeat_value=${arg#*=} ;;
                               *)                    [[ $# -gt 0 && -n $1 ]] || die "$arg needs a value."
-                                                    repeat=every every=$1 ; shift ;;
+                                                    repeat=${arg#--} repeat_value=$1 ; shift ;;
                           esac ;;
             --restart-delay)
                           [[ $# -gt 0 && -n $1 ]] || die "$arg needs a value."
@@ -4640,18 +4647,23 @@ function exec-with-entries() {
     local from_usage="[--tag <tag>]... [--use <@namespace>]... [--vars <file>]... [--store-passphrase-fd <n>] [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]"
     (( ! (only_names && debug) )) \
         || die "$how: --names only shows the names; --debug and --confirm show them and go on."
-    # The wait before a run again, in seconds.
+    # The wait before a run again, in seconds; for --cron, its expression.
     local repeat_wait=""
     if [[ -n $repeat || -n $restart_delay ]]; then
-        [[ $how == exec ]] || die "$how: --restart, --every and --restart-delay are for \`folio exec\`."
+        [[ $how == exec ]] || die "$how: --restart, --every, --cron and --restart-delay are for \`folio exec\`."
         [[ $repeat == always || $repeat == on-failure || -z $restart_delay ]] \
             || die "$how: --restart-delay goes with --restart or --restart-on-failure."
         [[ -z $restart_delay || $restart_delay =~ ^[1-9][0-9]*$ ]] \
             || die "$how: --restart-delay is a whole number of seconds, 1 or more, not '$restart_delay'."
         repeat_wait=${restart_delay:-1}
         if [[ $repeat == every ]]; then
-            repeat_wait=$(interval-seconds "$every") \
-                || die "$how: --every takes a number of seconds, or with s, m, h or d after it (90, 30m, 1h, 1d), not '$every'."
+            repeat_wait=$(interval-seconds "$repeat_value") \
+                || die "$how: --every takes a number of seconds, or with s, m, h or d after it (90, 30m, 1h, 1d), not '$repeat_value'."
+        fi
+        if [[ $repeat == cron ]]; then
+            parse-cron "$repeat_value" \
+                || die "$how: --cron takes a cron expression — five fields, minute hour day month weekday ('*/15 9-17 * * mon-fri'), or @hourly, @daily, @weekly, @monthly or @yearly — not '$repeat_value'."
+            repeat_wait=$repeat_value
         fi
     fi
     # --debug and --confirm show the names on stderr: marked for that screen, not stdout's.
@@ -4858,23 +4870,53 @@ function export-and-exec() {
     exec "$@"
 }
 
-# run-again <always|on-failure|every> <delay> <name> <var>=<value>... -- <command> [<arg>...]
-# For --restart, --restart-on-failure and --every: run the command again and again, each time in a
-# subshell that exports the values and execs it (export-and-exec). So the values are exported in the
-# command alone, never in Folio, which keeps them only as its arguments, and no loaded name can
-# change a variable used here.
-# Before a run again it waits <delay> seconds. With --restart and --restart-on-failure, after a run
-# shorter than 10 seconds, twice as long as the last wait (up to 60, or <delay> when more); after a
-# longer one, <delay> again. With --every, always <delay>, whatever the run's status.
+# run-again <always|on-failure|every|cron> <wait> <name> <var>=<value>... -- <command> [<arg>...]
+# For --restart, --restart-on-failure, --every and --cron: run the command again and again, each
+# time in a subshell that exports the values and execs it (export-and-exec). So the values are
+# exported in the command alone, never in Folio, which keeps them only as its arguments, and no
+# loaded name can change a variable used here.
+# With --restart and --restart-on-failure, it waits <wait> seconds before a run again; after a run
+# shorter than 10 seconds, twice as long as the last wait (up to 60, or <wait> when more); after a
+# longer one, <wait> again. With --every, always <wait> seconds, whatever the run's status. With
+# --cron, <wait> is the expression: before each run, the first run too, it waits for the next
+# minute it matches (wait-for-cron), never twice in one minute.
 # Ctrl-C, a TERM or a HUP: the command gets a TERM — not the INT itself, as a command started in
 # the background ignores INT, and bash 3.2 cannot undo that — then Folio waits for it to end, and
 # exits with its status. <name> is the command's, for the notes. Never returns.
 function run-again() {
-    local when=$1 delay=$2 name=$3 wait_for=$2 longest=60 child="" stop=0 runs=0 started lasted status
+    local when=$1 delay=$2 name=$3 wait_for=$2 longest=60 child="" stop=0 runs=0 started lasted status=0
+    local last_minute=""
     shift 3
-    (( delay <= longest )) || longest=$delay
+    if [[ $when == cron ]]; then
+        parse-cron "$delay"
+        run-note "runs $name at the times '$delay' says"
+    else
+        (( delay <= longest )) || longest=$delay
+    fi
     trap 'stop=1 ; [[ -z $child ]] || kill -TERM "$child" 2>/dev/null' INT TERM HUP
     while true; do
+        if [[ $when == cron ]]; then
+            # Each minute: sleep to the start of the next one, then see whether it matches.
+            while true; do
+                sleep $(( 60 - 10#$(date +%S) )) &
+                child=$!
+                (( ! stop )) || kill -TERM "$child" 2>/dev/null
+                wait "$child"
+                child=""
+                if (( stop )); then
+                    run-note "stopped"
+                    exit "$status"
+                fi
+                # The minute (as 202612121530), then each field, without the leading 0s cron-matches
+                # does not take.
+                read -r CRON_NOW CRON_MINUTE CRON_HOUR CRON_DAY CRON_MONTH CRON_WEEKDAY \
+                    <<< "$(date '+%Y%m%d%H%M %M %H %d %m %w')"
+                [[ $CRON_NOW != "$last_minute" ]] || continue
+                cron-matches $(( 10#$CRON_MINUTE )) $(( 10#$CRON_HOUR )) $(( 10#$CRON_DAY )) \
+                    $(( 10#$CRON_MONTH )) "$CRON_WEEKDAY" && break
+            done
+            last_minute=$CRON_NOW
+        fi
         started=$SECONDS
         # <&0: the command's stdin is Folio's, as with exec (bash gives /dev/null to one run with &).
         ( export-and-exec "$@" ) <&0 &
@@ -4898,6 +4940,10 @@ function run-again() {
             run-note "$name exited with status 0; done"
             exit 0
         fi
+        if [[ $when == cron ]]; then
+            run-note "$name exited with status $status after ${lasted}s"
+            continue
+        fi
         if [[ $when == every ]] || (( lasted >= 10 )); then wait_for=$delay ; fi
         run-note "$name exited with status $status after ${lasted}s; again in ${wait_for}s"
         sleep "$wait_for" &
@@ -4916,6 +4962,88 @@ function run-again() {
     done
 }
 
+# parse-cron <expression>: check a cron expression and set the CRON_* it is matched by: for each
+# field, the values it takes, each with a space before and after (CRON_MINUTES=" 0 15 30 45 "), and
+# CRON_EITHER_DAY=1 when a time needs only the day or the weekday to match — cron's rule, when
+# both are given (neither starts with *). Five fields, minute hour day month weekday, each *,
+# numbers, ranges (9-17), steps (*/15, 0-30/10, 5/10: 5 to the end), lists of them (1,15), month
+# and weekday names (jan, mon), Sunday as 0 or 7; or @hourly, @daily, @midnight, @weekly, @monthly,
+# @yearly, @annually. Fails when it is not one.
+CRON_MINUTES="" CRON_HOURS="" CRON_DAYS="" CRON_MONTHS="" CRON_WEEKDAYS="" CRON_EITHER_DAY=0
+function parse-cron() {
+    local expression fields=()
+    expression=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+    case $expression in
+        @hourly)           expression="0 * * * *" ;;
+        @daily|@midnight)  expression="0 0 * * *" ;;
+        @weekly)           expression="0 0 * * 0" ;;
+        @monthly)          expression="0 0 1 * *" ;;
+        @yearly|@annually) expression="0 0 1 1 *" ;;
+    esac
+    # read -a splits on blanks only: a * stays a *.
+    read -r -a fields <<< "$expression"
+    (( ${#fields[@]} == 5 )) || return 1
+    CRON_MINUTES=$(cron-field "${fields[0]}" 0 59 "")  || return 1
+    CRON_HOURS=$(cron-field "${fields[1]}" 0 23 "")    || return 1
+    CRON_DAYS=$(cron-field "${fields[2]}" 1 31 "")     || return 1
+    CRON_MONTHS=$(cron-field "${fields[3]}" 1 12 "jan feb mar apr may jun jul aug sep oct nov dec") || return 1
+    CRON_WEEKDAYS=$(cron-field "${fields[4]}" 0 7 "sun mon tue wed thu fri sat") || return 1
+    # Sunday is 7 too.
+    [[ $CRON_WEEKDAYS != *" 7 "* ]] || CRON_WEEKDAYS+="0 "
+    CRON_EITHER_DAY=0
+    [[ ${fields[2]} == "*"* || ${fields[4]} == "*"* ]] || CRON_EITHER_DAY=1
+}
+
+# cron-field <field> <min> <max> <names>: print the values one field of a cron expression takes,
+# from <min> to <max>, each with a space before and after (" 0 15 30 45 "). <names> are words for
+# <min>, <min> + 1, …, taken as those numbers (jan is 1). Fails, printing nothing, when the field
+# is not one.
+function cron-field() {
+    local field=$1 min=$2 max=$3 word number=$2 rest part range step from to value out=" "
+    for word in $4; do
+        field=${field//$word/$number}
+        number=$(( number + 1 ))
+    done
+    rest=$field,
+    while [[ -n $rest ]]; do
+        part=${rest%%,*} rest=${rest#*,}
+        step=1 range=$part
+        if [[ $part == */* ]]; then
+            step=${part#*/} range=${part%/*}
+            [[ $step =~ ^[0-9]+$ ]] && (( 10#$step >= 1 )) || return 1
+            step=$(( 10#$step ))
+        fi
+        if [[ $range == "*" ]]; then
+            from=$min to=$max
+        elif [[ $range =~ ^([0-9]+)-([0-9]+)$ ]]; then
+            from=$(( 10#${BASH_REMATCH[1]} )) to=$(( 10#${BASH_REMATCH[2]} ))
+        elif [[ $range =~ ^[0-9]+$ ]]; then
+            from=$(( 10#$range )) to=$from
+            # 5/10: from 5 to the end.
+            [[ $part != */* ]] || to=$max
+        else
+            return 1
+        fi
+        (( min <= from && from <= to && to <= max )) || return 1
+        for (( value = from; value <= to; value += step )); do out+="$value " ; done
+    done
+    printf '%s\n' "$out"
+}
+
+# cron-matches <minute> <hour> <day> <month> <weekday>: whether that time — numbers, without
+# leading 0s; weekday 0 for Sunday — is one the expression parse-cron took says.
+function cron-matches() {
+    [[ $CRON_MINUTES == *" $1 "* && $CRON_HOURS == *" $2 "* && $CRON_MONTHS == *" $4 "* ]] || return 1
+    local day=0 weekday=0
+    [[ $CRON_DAYS != *" $3 "* ]] || day=1
+    [[ $CRON_WEEKDAYS != *" $5 "* ]] || weekday=1
+    if (( CRON_EITHER_DAY )); then
+        (( day || weekday ))
+    else
+        (( day && weekday ))
+    fi
+}
+
 # interval-seconds <interval>: print <interval> — a number of seconds, or with s, m, h or d after
 # it (90, 30m, 1h, 1d) — in seconds. Fails, printing nothing, when it is not one.
 function interval-seconds() {
@@ -4930,7 +5058,7 @@ function interval-seconds() {
     esac
 }
 
-# run-note <text>: a note for --restart and --every, with the time: what started, what ended.
+# run-note <text>: a note for --restart, --every and --cron, with the time: what started, what ended.
 function run-note() {
     note "folio exec: $(date '+%Y-%m-%d %H:%M:%S') $*"
 }

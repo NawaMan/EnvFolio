@@ -148,7 +148,7 @@ wait-for-file() {
 @test "shell --restart: refused" {
     run --separate-stderr "$FOLIO" shell --restart gh
     [ "$status" -eq 1 ]
-    [[ $stderr == *"shell: --restart, --every and --restart-delay are for \`folio exec\`"* ]] || false
+    [[ $stderr == *"shell: --restart, --every, --cron and --restart-delay are for \`folio exec\`"* ]] || false
 }
 
 @test "exec --every: runs again the interval after each run ends, a failure too, no doubling" {
@@ -187,10 +187,10 @@ wait-for-file() {
 @test "exec --every: not with --restart, --restart-on-failure or --restart-delay" {
     run --separate-stderr "$FOLIO" exec --restart --every 5 gh -- true
     [ "$status" -eq 1 ]
-    [[ $stderr == *"only one of --restart, --restart-on-failure and --every"* ]] || false
+    [[ $stderr == *"only one of --restart, --restart-on-failure, --every and --cron"* ]] || false
     run --separate-stderr "$FOLIO" exec --every 5 --restart-on-failure gh -- true
     [ "$status" -eq 1 ]
-    [[ $stderr == *"only one of --restart, --restart-on-failure and --every"* ]] || false
+    [[ $stderr == *"only one of --restart, --restart-on-failure, --every and --cron"* ]] || false
     run --separate-stderr "$FOLIO" exec --every 5 --restart-delay 2 gh -- true
     [ "$status" -eq 1 ]
     [[ $stderr == *"--restart-delay goes with --restart or --restart-on-failure"* ]] || false
