@@ -1722,7 +1722,8 @@ on a command line, into a file, or on the screen.
 folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
            [--tag <tag>]... [--use <@namespace>]... [--vars <file>]... [--store-passphrase-fd <n>]
            [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]
-           [--restart|--restart-on-failure [--restart-delay <seconds>]] <entry>... -- <command> [<arg>...]
+           [--restart|--restart-on-failure [--restart-delay <seconds>] | --every <interval>]
+           <entry>... -- <command> [<arg>...]
 ```
 
 | Option | Meaning |
@@ -1743,6 +1744,7 @@ folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
 | `--restart` | Run the command again whenever it exits, with the values read once at the start. See [Run it again: --restart](#run-it-again---restart). |
 | `--restart-on-failure` | The same, only when it exits with a status other than 0; a 0 ends it. |
 | `--restart-delay <seconds>` | With `--restart` or `--restart-on-failure`: the first wait before a run again, 1 by default. It doubles after each run shorter than 10 seconds, up to 60 (or `<seconds>`, if more), and is `<seconds>` again after a longer one. |
+| `--every <interval>` | Run the command again `<interval>` after each run ends, whatever its status: a number of seconds, or with `s`, `m`, `h` or `d` after it (`90`, `30m`, `1h`, `1d`). Not with `--restart` or `--restart-on-failure`. See [Run it every so often: --every](#run-it-every-so-often---every). |
 | `-h`, `--help` | Show the options and stop. Works without a store. |
 
 An `<entry>` is one of:
@@ -1814,7 +1816,8 @@ passphrase. **All or nothing:** every entry is checked and read before the comma
 fails, the command does not run and Folio exits 1.
 
 **The command** replaces Folio (`exec`), so its exit status, signals and input/output are its own
-(with `--restart`, Folio stays, to run it again: see [Run it again: --restart](#run-it-again---restart)).
+(with `--restart` or `--every`, Folio stays, to run it again: see [Run it again:
+--restart](#run-it-again---restart)).
 It gets the caller's environment plus the loaded variables, which override any of the same name.
 Folio's own `PASSWORD_STORE_DIR` is not passed on: the caller's value is put back, or it is unset.
 It runs as typed, **without a shell**: for `$VAR`, pipes or `&&`, run one —
@@ -2230,6 +2233,24 @@ folio exec: 2026-12-12 10:47:13 started server (pid 5150)
 - **They are read once.** A value changed in the store reaches the command only when Folio itself
   is started again. A reboot, or anything else that ends Folio, ends it all: someone has to start
   it again, and type the passphrase.
+
+### Run it every so often: --every
+
+```bash
+folio exec --secrets --every 1h gh -- ./sync.sh
+```
+
+Runs `./sync.sh` with the entries under `gh/`, then again an hour after it ends, and so on — like
+cron, with the passphrase asked once, at the start. Everything said of `--restart` above holds:
+the values are read once and kept in Folio's memory, the notes, stopping it, a command that is not
+there.
+
+- `<interval>` is a number of seconds, or with `s`, `m`, `h` or `d` after it: `90`, `30m`, `1h`,
+  `1d`.
+- The wait starts when a run **ends**, so runs never overlap, and a run that takes 10 minutes every
+  hour starts 70 minutes after the last one started.
+- A run that fails is said in the notes, and the next one comes as usual, `<interval>` later.
+- The first run is at once, when Folio starts.
 
 ---
 

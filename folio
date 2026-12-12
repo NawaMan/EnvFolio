@@ -4434,7 +4434,7 @@ Usage: folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--pl
                   [--tag <tag>]... [--use <@namespace>]... [--vars <file>]...
                   [--store-passphrase-fd <n>]
                   [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]
-                  [--restart|--restart-on-failure [--restart-delay <seconds>]]
+                  [--restart|--restart-on-failure [--restart-delay <seconds>] | --every <interval>]
                   <entry>... -- <command> [<arg>...]
 
 Run a command with entries from the store as environment variables. Texts load by default;
@@ -4474,6 +4474,8 @@ the command again and again. It waits a second before each run, twice as long af
 that lasted less than 10 seconds (up to a minute), and says on stderr when each run starts and
 ends. Ctrl-C, or a TERM or HUP to Folio, sends the command a TERM, waits for it to end, and stops;
 Folio then exits with the command's status. A command that is not there stops it at once.
+With --every <interval>, it is the same, but the command runs again <interval> after each run
+ends, whatever its status — like cron, with one run at a time.
 
 Options:
   -s, --secrets       Also load secrets.
@@ -4520,6 +4522,8 @@ Options:
                       With --restart or --restart-on-failure: the first wait before a run again
                       (1 by default); it doubles after each run shorter than 10 seconds, up to
                       60 (or <seconds>, if more), and is back to <seconds> after a longer one.
+  --every <interval>  Run the command again <interval> after each run ends: a number of seconds,
+                      or with s, m, h or d after it (90, 30m, 1h, 1d).
   -h, --help          Show this help and stop.
 HELP
 }
@@ -4583,8 +4587,9 @@ function exec-with-entries() {
     # The entries, --all (""), --use (--use=<@namespace>) and --tag (--tag=<tag>) in the order
     # typed: the last one wins.
     local how=$1 secrets=0 only_names=0 debug=0 confirm=0 dashes=0 from_file="" passphrase_fd="" key_passphrase_fd="" entries=() arg
-    # --restart: always | on-failure, and the first wait before a run again, in seconds.
-    local restart="" restart_delay=""
+    # --restart (always), --restart-on-failure (on-failure) or --every (every); --every's
+    # interval as typed; --restart-delay's seconds.
+    local repeat="" every="" restart_delay=""
     shift
     while (( $# > 0 )); do
         arg=$1 ; shift
@@ -4596,8 +4601,16 @@ function exec-with-entries() {
             --debug)      debug=1 ;;
             --confirm)    debug=1 confirm=1 ;;
             --plain)      PLAIN=1 ;;
-            --restart)    restart=always ;;
-            --restart-on-failure) restart="on-failure" ;;
+            --restart|--restart-on-failure|--every|--every=*)
+                          [[ -z $repeat ]] \
+                              || die "$how: only one of --restart, --restart-on-failure and --every."
+                          case $arg in
+                              --restart)            repeat=always ;;
+                              --restart-on-failure) repeat="on-failure" ;;
+                              --every=*)            repeat=every every=${arg#*=} ;;
+                              *)                    [[ $# -gt 0 && -n $1 ]] || die "$arg needs a value."
+                                                    repeat=every every=$1 ; shift ;;
+                          esac ;;
             --restart-delay)
                           [[ $# -gt 0 && -n $1 ]] || die "$arg needs a value."
                           restart_delay=$1 ; shift ;;
@@ -4627,11 +4640,19 @@ function exec-with-entries() {
     local from_usage="[--tag <tag>]... [--use <@namespace>]... [--vars <file>]... [--store-passphrase-fd <n>] [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]"
     (( ! (only_names && debug) )) \
         || die "$how: --names only shows the names; --debug and --confirm show them and go on."
-    if [[ -n $restart || -n $restart_delay ]]; then
-        [[ $how == exec ]] || die "$how: --restart and --restart-delay are for \`folio exec\`."
-        [[ -n $restart ]] || die "$how: --restart-delay goes with --restart or --restart-on-failure."
+    # The wait before a run again, in seconds.
+    local repeat_wait=""
+    if [[ -n $repeat || -n $restart_delay ]]; then
+        [[ $how == exec ]] || die "$how: --restart, --every and --restart-delay are for \`folio exec\`."
+        [[ $repeat == always || $repeat == on-failure || -z $restart_delay ]] \
+            || die "$how: --restart-delay goes with --restart or --restart-on-failure."
         [[ -z $restart_delay || $restart_delay =~ ^[1-9][0-9]*$ ]] \
             || die "$how: --restart-delay is a whole number of seconds, 1 or more, not '$restart_delay'."
+        repeat_wait=${restart_delay:-1}
+        if [[ $repeat == every ]]; then
+            repeat_wait=$(interval-seconds "$every") \
+                || die "$how: --every takes a number of seconds, or with s, m, h or d after it (90, 30m, 1h, 1d), not '$every'."
+        fi
     fi
     # --debug and --confirm show the names on stderr: marked for that screen, not stdout's.
     (( ! debug )) || SCREEN_FD=2
@@ -4732,8 +4753,8 @@ function exec-with-entries() {
     unset pairs entries EXEC_VARS EXEC_FILES INPUT_VARS INPUT_FILES STORE_PASSPHRASE
     # Nor where the store key's passphrase is.
     unset FOLIO_STORE_PASSPHRASE_FILE
-    if [[ -n $restart ]]; then
-        run-again "$restart" "${restart_delay:-1}" "$run_name" "$@"
+    if [[ -n $repeat ]]; then
+        run-again "$repeat" "$repeat_wait" "$run_name" "$@"
     fi
     export-and-exec "$@"
 }
@@ -4837,12 +4858,14 @@ function export-and-exec() {
     exec "$@"
 }
 
-# run-again <always|on-failure> <delay> <name> <var>=<value>... -- <command> [<arg>...]
-# For --restart: run the command again and again, each time in a subshell that exports the values
-# and execs it (export-and-exec). So the values are exported in the command alone, never in Folio,
-# which keeps them only as its arguments, and no loaded name can change a variable used here.
-# Before a run again it waits <delay> seconds; after a run shorter than 10 seconds, twice as long
-# as the last wait (up to 60, or <delay> when more); after a longer one, <delay> again.
+# run-again <always|on-failure|every> <delay> <name> <var>=<value>... -- <command> [<arg>...]
+# For --restart, --restart-on-failure and --every: run the command again and again, each time in a
+# subshell that exports the values and execs it (export-and-exec). So the values are exported in the
+# command alone, never in Folio, which keeps them only as its arguments, and no loaded name can
+# change a variable used here.
+# Before a run again it waits <delay> seconds. With --restart and --restart-on-failure, after a run
+# shorter than 10 seconds, twice as long as the last wait (up to 60, or <delay> when more); after a
+# longer one, <delay> again. With --every, always <delay>, whatever the run's status.
 # Ctrl-C, a TERM or a HUP: the command gets a TERM — not the INT itself, as a command started in
 # the background ignores INT, and bash 3.2 cannot undo that — then Folio waits for it to end, and
 # exits with its status. <name> is the command's, for the notes. Never returns.
@@ -4875,7 +4898,7 @@ function run-again() {
             run-note "$name exited with status 0; done"
             exit 0
         fi
-        (( lasted < 10 )) || wait_for=$delay
+        if [[ $when == every ]] || (( lasted >= 10 )); then wait_for=$delay ; fi
         run-note "$name exited with status $status after ${lasted}s; again in ${wait_for}s"
         sleep "$wait_for" &
         child=$!
@@ -4886,14 +4909,28 @@ function run-again() {
             run-note "stopped"
             exit "$status"
         fi
-        if (( lasted < 10 )); then
+        if [[ $when != every ]] && (( lasted < 10 )); then
             wait_for=$(( wait_for * 2 ))
             (( wait_for <= longest )) || wait_for=$longest
         fi
     done
 }
 
-# run-note <text>: a note for --restart, with the time: what started, what ended.
+# interval-seconds <interval>: print <interval> — a number of seconds, or with s, m, h or d after
+# it (90, 30m, 1h, 1d) — in seconds. Fails, printing nothing, when it is not one.
+function interval-seconds() {
+    local number unit
+    [[ $1 =~ ^([1-9][0-9]*)([smhd]?)$ ]] || return 1
+    number=${BASH_REMATCH[1]} unit=${BASH_REMATCH[2]}
+    case $unit in
+        ""|s) echo "$number" ;;
+        m)    echo $(( number * 60 )) ;;
+        h)    echo $(( number * 3600 )) ;;
+        d)    echo $(( number * 86400 )) ;;
+    esac
+}
+
+# run-note <text>: a note for --restart and --every, with the time: what started, what ended.
 function run-note() {
     note "folio exec: $(date '+%Y-%m-%d %H:%M:%S') $*"
 }

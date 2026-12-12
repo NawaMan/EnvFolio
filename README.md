@@ -173,7 +173,7 @@ no `+` — and takes one already in the store (from plain `pass`, say) as it is.
 | `folio <action> text\|secret` | `show`, `insert`, `edit`, `generate`, `rm`, `mv`, `cp`, `find` (by name), `grep` (by value) |
 | `folio generate text\|secret --as uuid\|hex\|int` | A UUID (any version), random hex or a number in a range, instead of random characters |
 | `folio rotate [text\|secret] <name>` | A new value for a generated item, made the way it was made then (kept in `<name>.txt.gen` / `.gpg.gen`) |
-| `folio exec` | Run a command with items as environment variables — once, or again whenever it exits (`--restart`) |
+| `folio exec` | Run a command with items as environment variables — once, again whenever it exits (`--restart`), or every so often (`--every 1h`) |
 | `folio shell` | Start a shell with items as environment variables |
 | `folio check vars` | Check how vars files are written |
 | `folio vars ls` / `populate` | List the items vars files name; ask for the ones the store does not have (a text or a secret?) |

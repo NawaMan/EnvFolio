@@ -148,5 +148,58 @@ wait-for-file() {
 @test "shell --restart: refused" {
     run --separate-stderr "$FOLIO" shell --restart gh
     [ "$status" -eq 1 ]
-    [[ $stderr == *"shell: --restart and --restart-delay are for \`folio exec\`"* ]] || false
+    [[ $stderr == *"shell: --restart, --every and --restart-delay are for \`folio exec\`"* ]] || false
+}
+
+@test "exec --every: runs again the interval after each run ends, a failure too, no doubling" {
+    run --separate-stderr "$FOLIO" exec --secrets --every 1 gh -- sh -c '
+        echo "$GH_TOKEN" >> "$RUNS"
+        [ "$(wc -l < "$RUNS")" -lt 3 ] && exit 2
+        kill -TERM $PPID ; exec sleep 30'
+    [ "$status" -eq 143 ]
+    [ "$(cat "$RUNS")" = "$(printf 'shared-token\n%.0s' 1 2 3)" ]
+    [ "$(grep -c 'sh exited with status 2 after .s; again in 1s' <<< "$stderr")" -eq 2 ]
+    [[ $stderr != *'again in 2s'* ]] || false
+}
+
+@test "exec --every: a TERM while it waits stops it, with the last run's status" {
+    "$FOLIO" exec --every 1h gh -- sh -c 'echo run >> "$RUNS"' > "$SANDBOX/out" 2> "$SANDBOX/err" &
+    FOLIO_PID=$!
+    for (( i = 0; i < 100; i++ )); do grep -q 'again in 3600s' "$SANDBOX/err" && break ; sleep 0.1 ; done
+    kill -TERM "$FOLIO_PID"
+    status=0 ; wait "$FOLIO_PID" || status=$?
+    FOLIO_PID=""
+    [ "$status" -eq 0 ]
+    [ "$(wc -l < "$RUNS")" -eq 1 ]
+    grep -q 'stopped' "$SANDBOX/err"
+}
+
+@test "exec --every: the interval in seconds, minutes, hours or days; anything else refused" {
+    run interval-seconds-of 90 30s 5m 2h 1d
+    [ "$output" = "90 30 300 7200 86400" ]
+    for bad in 0 -5 1.5 10x 5mm m ''; do
+        run --separate-stderr "$FOLIO" exec --every "$bad" gh -- true
+        [ "$status" -eq 1 ]
+        [[ $stderr == *"needs a value"* || $stderr == *"--every takes a number of seconds, or with s, m, h or d after it (90, 30m, 1h, 1d), not '$bad'"* ]] || false
+    done
+}
+
+@test "exec --every: not with --restart, --restart-on-failure or --restart-delay" {
+    run --separate-stderr "$FOLIO" exec --restart --every 5 gh -- true
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"only one of --restart, --restart-on-failure and --every"* ]] || false
+    run --separate-stderr "$FOLIO" exec --every 5 --restart-on-failure gh -- true
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"only one of --restart, --restart-on-failure and --every"* ]] || false
+    run --separate-stderr "$FOLIO" exec --every 5 --restart-delay 2 gh -- true
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"--restart-delay goes with --restart or --restart-on-failure"* ]] || false
+}
+
+# interval-seconds-of <interval>...: Folio's interval-seconds of each, on one line.
+interval-seconds-of() {
+    local each out=()
+    source "$FOLIO"
+    for each in "$@"; do out+=("$(interval-seconds "$each")") ; done
+    echo "${out[*]}"
 }

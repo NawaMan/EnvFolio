@@ -13,6 +13,10 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
   (`--restart-delay <seconds>`), twice as long after each run shorter than 10 seconds, up to a
   minute; says on stderr when each run starts and ends; and on Ctrl-C, TERM or HUP sends the
   command a TERM and stops. See [Run it again: --restart](MANUAL.md#run-it-again---restart).
+- `folio exec --every <interval>` (`90`, `30m`, `1h`, `1d`): run the command, then again
+  `<interval>` after each run ends, whatever its status — like cron, with the passphrase asked once
+  and the values kept in Folio's memory, as `--restart` does. See
+  [Run it every so often: --every](MANUAL.md#run-it-every-so-often---every).
 
 ## 2.3.0 — 2026-12-10
 
