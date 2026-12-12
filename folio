@@ -4434,6 +4434,7 @@ Usage: folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--pl
                   [--tag <tag>]... [--use <@namespace>]... [--vars <file>]...
                   [--store-passphrase-fd <n>]
                   [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]
+                  [--restart|--restart-on-failure [--restart-delay <seconds>]]
                   <entry>... -- <command> [<arg>...]
 
 Run a command with entries from the store as environment variables. Texts load by default;
@@ -4465,6 +4466,14 @@ A vars file (--vars) sets variables, one line each:
 Blank lines and # comments are left out; nothing in it runs. It is made after the entries,
 --all and --use, and they only feed it: ${NAME} sees them, but the command gets only what the
 vars files set. `folio check vars` checks one without a store; --names shows what it gives.
+
+With --restart, the command runs again whenever it exits (with --restart-on-failure, only when
+its exit status is not 0). The values are read once, at the start — the passphrase is asked
+then, and only then — and Folio keeps them, not the passphrase, in its own memory while it runs
+the command again and again. It waits a second before each run, twice as long after each run
+that lasted less than 10 seconds (up to a minute), and says on stderr when each run starts and
+ends. Ctrl-C, or a TERM or HUP to Folio, sends the command a TERM, waits for it to end, and stops;
+Folio then exits with the command's status. A command that is not there stops it at once.
 
 Options:
   -s, --secrets       Also load secrets.
@@ -4504,6 +4513,13 @@ Options:
   --store-passphrase-fd <n>
                       Without --from: the store key's passphrase (to read the secrets), from the
                       first line of file descriptor <n>, instead of gpg's prompt.
+      --restart       Run the command again whenever it exits, with the same values.
+      --restart-on-failure
+                      Run the command again only when it exits with a status other than 0.
+  --restart-delay <seconds>
+                      With --restart or --restart-on-failure: the first wait before a run again
+                      (1 by default); it doubles after each run shorter than 10 seconds, up to
+                      60 (or <seconds>, if more), and is back to <seconds> after a longer one.
   -h, --help          Show this help and stop.
 HELP
 }
@@ -4566,7 +4582,10 @@ ENTRIES_IN="the store"
 function exec-with-entries() {
     # The entries, --all (""), --use (--use=<@namespace>) and --tag (--tag=<tag>) in the order
     # typed: the last one wins.
-    local how=$1 secrets=0 only_names=0 debug=0 confirm=0 dashes=0 from_file="" passphrase_fd="" key_passphrase_fd="" entries=() arg ; shift
+    local how=$1 secrets=0 only_names=0 debug=0 confirm=0 dashes=0 from_file="" passphrase_fd="" key_passphrase_fd="" entries=() arg
+    # --restart: always | on-failure, and the first wait before a run again, in seconds.
+    local restart="" restart_delay=""
+    shift
     while (( $# > 0 )); do
         arg=$1 ; shift
         case $arg in
@@ -4577,6 +4596,12 @@ function exec-with-entries() {
             --debug)      debug=1 ;;
             --confirm)    debug=1 confirm=1 ;;
             --plain)      PLAIN=1 ;;
+            --restart)    restart=always ;;
+            --restart-on-failure) restart="on-failure" ;;
+            --restart-delay)
+                          [[ $# -gt 0 && -n $1 ]] || die "$arg needs a value."
+                          restart_delay=$1 ; shift ;;
+            --restart-delay=*) restart_delay=${arg#*=} ;;
             --from|--file-passphrase-fd|--key-passphrase-fd|--vars|--use|--tag)
                           [[ $# -gt 0 && -n $1 ]] || die "$arg needs a value."
                           case $arg in
@@ -4602,6 +4627,12 @@ function exec-with-entries() {
     local from_usage="[--tag <tag>]... [--use <@namespace>]... [--vars <file>]... [--store-passphrase-fd <n>] [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]"
     (( ! (only_names && debug) )) \
         || die "$how: --names only shows the names; --debug and --confirm show them and go on."
+    if [[ -n $restart || -n $restart_delay ]]; then
+        [[ $how == exec ]] || die "$how: --restart and --restart-delay are for \`folio exec\`."
+        [[ -n $restart ]] || die "$how: --restart-delay goes with --restart or --restart-on-failure."
+        [[ -z $restart_delay || $restart_delay =~ ^[1-9][0-9]*$ ]] \
+            || die "$how: --restart-delay is a whole number of seconds, 1 or more, not '$restart_delay'."
+    fi
     # --debug and --confirm show the names on stderr: marked for that screen, not stdout's.
     (( ! debug )) || SCREEN_FD=2
     set-marks    # for --names, here: what it shows of a vars file is made in $(…)
@@ -4694,11 +4725,16 @@ function exec-with-entries() {
     if [[ -n $CALLER_STORE_DIR_SET ]]; then export PASSWORD_STORE_DIR=$CALLER_STORE_DIR
     else unset PASSWORD_STORE_DIR
     fi
+    # The command's name, for --restart's notes.
+    local run_name=$1
     # Arrays would swallow a loaded name of theirs (export makes it element 0, never exported).
     set -- "${pairs[@]}" -- "$@"
     unset pairs entries EXEC_VARS EXEC_FILES INPUT_VARS INPUT_FILES STORE_PASSPHRASE
     # Nor where the store key's passphrase is.
     unset FOLIO_STORE_PASSPHRASE_FILE
+    if [[ -n $restart ]]; then
+        run-again "$restart" "${restart_delay:-1}" "$run_name" "$@"
+    fi
     export-and-exec "$@"
 }
 
@@ -4799,6 +4835,67 @@ function export-and-exec() {
         exit 127
     }
     exec "$@"
+}
+
+# run-again <always|on-failure> <delay> <name> <var>=<value>... -- <command> [<arg>...]
+# For --restart: run the command again and again, each time in a subshell that exports the values
+# and execs it (export-and-exec). So the values are exported in the command alone, never in Folio,
+# which keeps them only as its arguments, and no loaded name can change a variable used here.
+# Before a run again it waits <delay> seconds; after a run shorter than 10 seconds, twice as long
+# as the last wait (up to 60, or <delay> when more); after a longer one, <delay> again.
+# Ctrl-C, a TERM or a HUP: the command gets a TERM — not the INT itself, as a command started in
+# the background ignores INT, and bash 3.2 cannot undo that — then Folio waits for it to end, and
+# exits with its status. <name> is the command's, for the notes. Never returns.
+function run-again() {
+    local when=$1 delay=$2 name=$3 wait_for=$2 longest=60 child="" stop=0 runs=0 started lasted status
+    shift 3
+    (( delay <= longest )) || longest=$delay
+    trap 'stop=1 ; [[ -z $child ]] || kill -TERM "$child" 2>/dev/null' INT TERM HUP
+    while true; do
+        started=$SECONDS
+        # <&0: the command's stdin is Folio's, as with exec (bash gives /dev/null to one run with &).
+        ( export-and-exec "$@" ) <&0 &
+        child=$!
+        # A signal that came before $! was known.
+        (( ! stop )) || kill -TERM "$child" 2>/dev/null
+        runs=$(( runs + 1 ))
+        run-note "started $name (pid $child)"
+        # A signal ends `wait` early, with 128 + its number: wait again, until the command has ended.
+        status=0 ; wait "$child" || status=$?
+        while kill -0 "$child" 2>/dev/null; do status=0 ; wait "$child" || status=$? ; done
+        child=""
+        lasted=$(( SECONDS - started ))
+        if (( stop )); then
+            run-note "$name exited with status $status; stopped"
+            exit "$status"
+        fi
+        # export-and-exec said so: there is no such command (127), or it cannot be run (126).
+        (( runs > 1 || (status != 126 && status != 127) )) || exit "$status"
+        if [[ $when == on-failure ]] && (( status == 0 )); then
+            run-note "$name exited with status 0; done"
+            exit 0
+        fi
+        (( lasted < 10 )) || wait_for=$delay
+        run-note "$name exited with status $status after ${lasted}s; again in ${wait_for}s"
+        sleep "$wait_for" &
+        child=$!
+        (( ! stop )) || kill -TERM "$child" 2>/dev/null
+        wait "$child"
+        child=""
+        if (( stop )); then
+            run-note "stopped"
+            exit "$status"
+        fi
+        if (( lasted < 10 )); then
+            wait_for=$(( wait_for * 2 ))
+            (( wait_for <= longest )) || wait_for=$longest
+        fi
+    done
+}
+
+# run-note <text>: a note for --restart, with the time: what started, what ended.
+function run-note() {
+    note "folio exec: $(date '+%Y-%m-%d %H:%M:%S') $*"
 }
 
 # no-command-hint <command>: for a <command> with a space or a $ in it — typed in quotes, as for a

@@ -4,6 +4,16 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
 
 ## Unreleased
 
+### Added
+
+- `folio exec --restart` and `--restart-on-failure`: run the command again whenever it exits (or
+  only when it fails), as a supervisor does. The values are read once, at the start — the
+  passphrase is asked then and only then — and Folio keeps them, never the passphrase, in its own
+  memory, exported only in each run of the command. It waits a second before a run again
+  (`--restart-delay <seconds>`), twice as long after each run shorter than 10 seconds, up to a
+  minute; says on stderr when each run starts and ends; and on Ctrl-C, TERM or HUP sends the
+  command a TERM and stops. See [Run it again: --restart](MANUAL.md#run-it-again---restart).
+
 ## 2.3.0 — 2026-12-10
 
 ### Added

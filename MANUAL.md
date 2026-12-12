@@ -1721,7 +1721,8 @@ on a command line, into a file, or on the screen.
 ```
 folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
            [--tag <tag>]... [--use <@namespace>]... [--vars <file>]... [--store-passphrase-fd <n>]
-           [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]] <entry>... -- <command> [<arg>...]
+           [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]
+           [--restart|--restart-on-failure [--restart-delay <seconds>]] <entry>... -- <command> [<arg>...]
 ```
 
 | Option | Meaning |
@@ -1739,6 +1740,9 @@ folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
 | `--file-passphrase-fd <n>` | With `--from`: the file's passphrase, from the first line of file descriptor `<n>`, e.g. `--file-passphrase-fd 3 3< pass.txt`. stdin stays the command's. |
 | `--key-passphrase-fd <n>` | With `--from`: the passphrase of the export's own key, if one was set on it when it was exported, from the first line of file descriptor `<n>`, instead of gpg's prompt. |
 | `--store-passphrase-fd <n>` | Without `--from`: the store key's passphrase (to read the secrets), from the first line of file descriptor `<n>`, instead of gpg's prompt. See [Passphrases without a prompt](#passphrases-without-a-prompt). |
+| `--restart` | Run the command again whenever it exits, with the values read once at the start. See [Run it again: --restart](#run-it-again---restart). |
+| `--restart-on-failure` | The same, only when it exits with a status other than 0; a 0 ends it. |
+| `--restart-delay <seconds>` | With `--restart` or `--restart-on-failure`: the first wait before a run again, 1 by default. It doubles after each run shorter than 10 seconds, up to 60 (or `<seconds>`, if more), and is `<seconds>` again after a longer one. |
 | `-h`, `--help` | Show the options and stop. Works without a store. |
 
 An `<entry>` is one of:
@@ -1809,7 +1813,8 @@ in `folio show text`; each secret is decrypted with `pass show`, so gpg may ask 
 passphrase. **All or nothing:** every entry is checked and read before the command starts; if one
 fails, the command does not run and Folio exits 1.
 
-**The command** replaces Folio (`exec`), so its exit status, signals and input/output are its own.
+**The command** replaces Folio (`exec`), so its exit status, signals and input/output are its own
+(with `--restart`, Folio stays, to run it again: see [Run it again: --restart](#run-it-again---restart)).
 It gets the caller's environment plus the loaded variables, which override any of the same name.
 Folio's own `PASSWORD_STORE_DIR` is not passed on: the caller's value is put back, or it is unset.
 It runs as typed, **without a shell**: for `$VAR`, pipes or `&&`, run one —
@@ -2190,6 +2195,41 @@ Anyone who has both the file and its passphrase has its items: bring them to the
 different routes. With a file locked to your key, the passphrase never travels — for instance,
 lock it to your own key, and forward your gpg-agent to the machine over SSH, so the key stays on
 yours.
+
+### Run it again: --restart
+
+```bash
+folio exec --secrets --restart db -- ./server
+```
+
+Runs `./server` with the entries under `db/`, and runs it again whenever it exits — a supervisor,
+for a command that must keep running. The passphrase is asked once, at the start, when every value
+is read; then Folio keeps the **values** — never the passphrase — in its own memory, for as long
+as it runs, and needs nothing more to run the command again. Nothing is written anywhere.
+
+```text
+folio exec: 2026-12-12 10:00:00 started server (pid 4242)
+folio exec: 2026-12-12 10:47:12 server exited with status 1 after 2832s; again in 1s
+folio exec: 2026-12-12 10:47:13 started server (pid 5150)
+```
+
+- **When:** `--restart` runs it again after every exit; `--restart-on-failure` only after an exit
+  status other than 0, and a 0 ends Folio, with 0.
+- **How soon:** a second after it exits (`--restart-delay <seconds>` to change it); after each run
+  shorter than 10 seconds, twice as long as the last wait, up to a minute — so a command that
+  fails at once is not run over and over — and the first wait again after a longer run.
+- **The notes** on stderr say when each run starts and ends, with the time; `-q` leaves them out.
+- **Stopping it:** Ctrl-C, or a TERM or HUP sent to Folio, sends the command a TERM, waits for
+  it to end, and stops; Folio exits with the command's status. The command gets a TERM, not the
+  Ctrl-C's INT: a command Folio starts this way ignores INT.
+- **A command that is not there** (status 127, or 126 when it cannot be run) on the first run
+  stops it at once.
+- **The values** are exported in each run of the command only, never in Folio itself: anything
+  that can read the command's environment (anything running as you) could read them already.
+  Folio holds them in memory as long as it runs, and so does the command.
+- **They are read once.** A value changed in the store reaches the command only when Folio itself
+  is started again. A reboot, or anything else that ends Folio, ends it all: someone has to start
+  it again, and type the passphrase.
 
 ---
 
