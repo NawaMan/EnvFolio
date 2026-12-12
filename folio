@@ -4436,6 +4436,7 @@ Usage: folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--pl
                   [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]
                   [--restart|--restart-on-failure [--restart-delay <seconds>]
                    | --every <interval> | --cron <expression>]
+                  [--detach --log <file> [--pid-file <file>]]
                   <entry>... -- <command> [<arg>...]
 
 Run a command with entries from the store as environment variables. Texts load by default;
@@ -4479,6 +4480,10 @@ With --every <interval>, it is the same, but the command runs again <interval> a
 ends, whatever its status — like cron, with one run at a time. With --cron <expression>, it runs
 at the times a cron expression says (local time), the first run too, and one at a time: a time
 that comes while a run is still going is skipped.
+With --detach too, the values are read (and the passphrase asked) here, then Folio goes on in the
+background, with the command's output and its notes in the --log file, says its pid, and gives
+the prompt back. A TERM stops it; a HUP ends the run going on and starts one again at once (with
+--cron, at the next time).
 
 Options:
   -s, --secrets       Also load secrets.
@@ -4530,6 +4535,13 @@ Options:
   --cron <expression> Run the command at the times a cron expression says: five fields, minute
                       hour day month weekday, as in a crontab ('*/15 9-17 * * mon-fri'), or
                       @hourly, @daily, @weekly, @monthly or @yearly.
+      --detach        With --restart, --restart-on-failure, --every or --cron: once the values are
+                      read, go on in the background, and give the prompt back.
+  --log <file>        With --detach: where the command's output and Folio's notes go (added to
+                      the end; made private, 600, when it is new). Needed with --detach.
+  --pid-file <file>   With --detach: write the background Folio's pid there, to stop it with
+                      kill "$(cat <file>)"; removed when it ends. Refused when the pid in it
+                      still runs.
   -h, --help          Show this help and stop.
 HELP
 }
@@ -4596,6 +4608,8 @@ function exec-with-entries() {
     # --restart (always), --restart-on-failure (on-failure), --every (every) or --cron (cron);
     # --every's interval or --cron's expression, as typed; --restart-delay's seconds.
     local repeat="" repeat_value="" restart_delay=""
+    # --detach, and its --log and --pid-file.
+    local detach=0 log_file="" pid_file=""
     shift
     while (( $# > 0 )); do
         arg=$1 ; shift
@@ -4622,6 +4636,16 @@ function exec-with-entries() {
                           [[ $# -gt 0 && -n $1 ]] || die "$arg needs a value."
                           restart_delay=$1 ; shift ;;
             --restart-delay=*) restart_delay=${arg#*=} ;;
+            --detach)     detach=1 ;;
+            --log|--pid-file)
+                          [[ $# -gt 0 && -n $1 ]] || die "$arg needs a value."
+                          case $arg in
+                              --log) log_file=$1 ;;
+                              *)     pid_file=$1 ;;
+                          esac
+                          shift ;;
+            --log=*)      log_file=${arg#*=} ;;
+            --pid-file=*) pid_file=${arg#*=} ;;
             --from|--file-passphrase-fd|--key-passphrase-fd|--vars|--use|--tag)
                           [[ $# -gt 0 && -n $1 ]] || die "$arg needs a value."
                           case $arg in
@@ -4664,6 +4688,30 @@ function exec-with-entries() {
             parse-cron "$repeat_value" \
                 || die "$how: --cron takes a cron expression — five fields, minute hour day month weekday ('*/15 9-17 * * mon-fri'), or @hourly, @daily, @weekly, @monthly or @yearly — not '$repeat_value'."
             repeat_wait=$repeat_value
+        fi
+    fi
+    if (( detach )) || [[ -n $log_file || -n $pid_file ]]; then
+        [[ $how == exec ]] || die "$how: --detach, --log and --pid-file are for \`folio exec\`."
+        (( detach )) || die "$how: --log and --pid-file go with --detach."
+        [[ -n $repeat ]] || die "$how: --detach goes with --restart, --restart-on-failure, --every or --cron."
+        [[ -n $log_file ]] \
+            || die "$how: --detach needs --log <file>, for the command's output and Folio's notes."
+    fi
+    # Before any value is read, or the passphrase asked: the log can be written, and the pid file
+    # names no Folio that still runs.
+    if (( detach && ! only_names )); then
+        ( umask 077 ; : >> "$log_file" ) 2>/dev/null || die "$how: cannot write to the log $log_file."
+        if [[ -n $pid_file ]]; then
+            local running=""
+            [[ ! -f $pid_file ]] || read -r running < "$pid_file" || true
+            if [[ $running =~ ^[0-9]+$ ]] && kill -0 "$running" 2>/dev/null; then
+                die "$how: $pid_file says pid $running, which still runs. Stop it (kill $running), or name another --pid-file."
+            fi
+            if [[ -e $pid_file ]]; then
+                [[ -f $pid_file && -w $pid_file ]] || die "$how: cannot write the pid file $pid_file."
+            else
+                [[ -w $(dirname -- "$pid_file") ]] || die "$how: cannot write the pid file $pid_file."
+            fi
         fi
     fi
     # --debug and --confirm show the names on stderr: marked for that screen, not stdout's.
@@ -4758,15 +4806,30 @@ function exec-with-entries() {
     if [[ -n $CALLER_STORE_DIR_SET ]]; then export PASSWORD_STORE_DIR=$CALLER_STORE_DIR
     else unset PASSWORD_STORE_DIR
     fi
-    # The command's name, for --restart's notes.
+    # To run it again: first see, once, that the command is there, with the values set (one of
+    # them may be PATH) — in a subshell, which only exports them, and exits.
+    if [[ -n $repeat ]]; then
+        ( export-and-exec "${pairs[@]}" --check "$@" ) || exit $?
+    fi
+    # The command's name, for the notes of a run again.
     local run_name=$1
     # Arrays would swallow a loaded name of theirs (export makes it element 0, never exported).
     set -- "${pairs[@]}" -- "$@"
     unset pairs entries EXEC_VARS EXEC_FILES INPUT_VARS INPUT_FILES STORE_PASSPHRASE
     # Nor where the store key's passphrase is.
     unset FOLIO_STORE_PASSPHRASE_FILE
+    if [[ -n $repeat ]] && (( detach )); then
+        # set -m: the background Folio gets a process group of its own, so the HUP that a terminal's
+        # end sends to the group Folio was started in does not reach it.
+        set -m
+        ( run-again "$repeat" "$repeat_wait" "$run_name" 1 "$pid_file" "$@" ) < /dev/null >> "$log_file" 2>&1 &
+        local detached=$!
+        [[ -z $pid_file ]] || printf '%s\n' "$detached" > "$pid_file"
+        note "folio exec: runs in the background as pid $detached; its output and notes go to $(tilde-path "$log_file"). To stop it: kill $detached"
+        exit 0
+    fi
     if [[ -n $repeat ]]; then
-        run-again "$repeat" "$repeat_wait" "$run_name" "$@"
+        run-again "$repeat" "$repeat_wait" "$run_name" 0 "" "$@"
     fi
     export-and-exec "$@"
 }
@@ -4844,14 +4907,14 @@ function open-store-or-export() {
     fi
 }
 
-# export-and-exec <var>=<value>... -- <command> [<arg>...]
+# export-and-exec <var>=<value>... --|--check <command> [<arg>...]
 # Export each, check that the command will really get it, then exec. Only positional parameters,
 # so no loaded name can clobber what this needs; the check catches the names bash keeps for
 # itself (RANDOM, UID, ...).
 function export-and-exec() {
     # The command gets the environment Folio was started with, not a GPG_TTY set-gpg-tty added.
     (( ! GPG_TTY_SET )) || unset GPG_TTY
-    while [[ $1 != -- ]]; do
+    while [[ $1 != -- && $1 != --check ]]; do
         set -- "${1%%=*}" "$@"
         # shellcheck disable=SC2163  # $2 is <var>=<value>, exported as written
         if ! export -- "$2" 2>/dev/null \
@@ -4860,17 +4923,20 @@ function export-and-exec() {
         fi
         shift 2
     done
-    shift
     # Said plainly, not as bash's "line …: exec: …: not found", and with a shell's 127. Checked
     # here, with the variables set: one of them may be PATH.
-    if [[ $1 == */* ]]; then [[ -f $1 && -x $1 ]] ; else type -P "$1" >/dev/null ; fi || {
-        printf "folio: there is no command '%s' to run.%s\n" "$1" "$(no-command-hint "$1")" >&2
+    if [[ $2 == */* ]]; then [[ -f $2 && -x $2 ]] ; else type -P "$2" >/dev/null ; fi || {
+        printf "folio: there is no command '%s' to run.%s\n" "$2" "$(no-command-hint "$2")" >&2
         exit 127
     }
+    # With --check in place of the --, only that: the command is there.
+    [[ $1 != --check ]] || exit 0
+    shift
     exec "$@"
 }
 
-# run-again <always|on-failure|every|cron> <wait> <name> <var>=<value>... -- <command> [<arg>...]
+# run-again <always|on-failure|every|cron> <wait> <name> <detached:0|1> <pid-file>
+#           <var>=<value>... -- <command> [<arg>...]
 # For --restart, --restart-on-failure, --every and --cron: run the command again and again, each
 # time in a subshell that exports the values and execs it (export-and-exec). So the values are
 # exported in the command alone, never in Folio, which keeps them only as its arguments, and no
@@ -4879,21 +4945,30 @@ function export-and-exec() {
 # shorter than 10 seconds, twice as long as the last wait (up to 60, or <wait> when more); after a
 # longer one, <wait> again. With --every, always <wait> seconds, whatever the run's status. With
 # --cron, <wait> is the expression: before each run, the first run too, it waits for the next
-# minute it matches (wait-for-cron), never twice in one minute.
+# minute it matches, never twice in one minute.
 # Ctrl-C, a TERM or a HUP: the command gets a TERM — not the INT itself, as a command started in
 # the background ignores INT, and bash 3.2 cannot undo that — then Folio waits for it to end, and
-# exits with its status. <name> is the command's, for the notes. Never returns.
+# exits with its status. <detached> (--detach): a HUP ends the run going on the same way, but then
+# runs it again at once (with --cron, at the next time), and <pid-file>, if any, is removed when
+# Folio ends. <name> is the command's, for the notes. Never returns.
 function run-again() {
-    local when=$1 delay=$2 name=$3 wait_for=$2 longest=60 child="" stop=0 runs=0 started lasted status=0
-    local last_minute=""
-    shift 3
+    local when=$1 delay=$2 name=$3 detached=$4 pid_file=$5 wait_for=$2 longest=60
+    local child="" stop=0 again=0 started lasted status=0 last_minute=""
+    shift 5
     if [[ $when == cron ]]; then
         parse-cron "$delay"
         run-note "runs $name at the times '$delay' says"
     else
         (( delay <= longest )) || longest=$delay
     fi
-    trap 'stop=1 ; [[ -z $child ]] || kill -TERM "$child" 2>/dev/null' INT TERM HUP
+    if (( detached )); then
+        trap 'stop=1 ; [[ -z $child ]] || kill -TERM "$child" 2>/dev/null' INT TERM
+        trap 'again=1 ; [[ -z $child ]] || kill -TERM "$child" 2>/dev/null' HUP
+        RUN_PID_FILE=$pid_file
+        [[ -z $RUN_PID_FILE ]] || trap 'rm -f -- "$RUN_PID_FILE"' EXIT
+    else
+        trap 'stop=1 ; [[ -z $child ]] || kill -TERM "$child" 2>/dev/null' INT TERM HUP
+    fi
     while true; do
         if [[ $when == cron ]]; then
             # Each minute: sleep to the start of the next one, then see whether it matches.
@@ -4906,6 +4981,11 @@ function run-again() {
                 if (( stop )); then
                     run-note "stopped"
                     exit "$status"
+                fi
+                if (( again )); then
+                    again=0
+                    run-note "HUP: no run is going on; the next is at the next time '$delay' says"
+                    continue
                 fi
                 # The minute (as 202612121530), then each field, without the leading 0s cron-matches
                 # does not take.
@@ -4922,8 +5002,7 @@ function run-again() {
         ( export-and-exec "$@" ) <&0 &
         child=$!
         # A signal that came before $! was known.
-        (( ! stop )) || kill -TERM "$child" 2>/dev/null
-        runs=$(( runs + 1 ))
+        (( ! (stop || again) )) || kill -TERM "$child" 2>/dev/null
         run-note "started $name (pid $child)"
         # A signal ends `wait` early, with 128 + its number: wait again, until the command has ended.
         status=0 ; wait "$child" || status=$?
@@ -4934,8 +5013,15 @@ function run-again() {
             run-note "$name exited with status $status; stopped"
             exit "$status"
         fi
-        # export-and-exec said so: there is no such command (127), or it cannot be run (126).
-        (( runs > 1 || (status != 126 && status != 127) )) || exit "$status"
+        if (( again )); then
+            again=0
+            if [[ $when == cron ]]; then
+                run-note "$name exited with status $status, on a HUP; the next run is at the next time '$delay' says"
+            else
+                run-note "$name exited with status $status, on a HUP; running it again now"
+            fi
+            continue
+        fi
         if [[ $when == on-failure ]] && (( status == 0 )); then
             run-note "$name exited with status 0; done"
             exit 0
@@ -4948,12 +5034,17 @@ function run-again() {
         run-note "$name exited with status $status after ${lasted}s; again in ${wait_for}s"
         sleep "$wait_for" &
         child=$!
-        (( ! stop )) || kill -TERM "$child" 2>/dev/null
+        (( ! (stop || again) )) || kill -TERM "$child" 2>/dev/null
         wait "$child"
         child=""
         if (( stop )); then
             run-note "stopped"
             exit "$status"
+        fi
+        if (( again )); then
+            again=0
+            run-note "HUP: running $name again now"
+            continue
         fi
         if [[ $when != every ]] && (( lasted < 10 )); then
             wait_for=$(( wait_for * 2 ))

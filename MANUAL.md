@@ -1724,7 +1724,7 @@ folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
            [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]
            [--restart|--restart-on-failure [--restart-delay <seconds>]
             | --every <interval> | --cron <expression>]
-           <entry>... -- <command> [<arg>...]
+           [--detach --log <file> [--pid-file <file>]] <entry>... -- <command> [<arg>...]
 ```
 
 | Option | Meaning |
@@ -1747,6 +1747,9 @@ folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
 | `--restart-delay <seconds>` | With `--restart` or `--restart-on-failure`: the first wait before a run again, 1 by default. It doubles after each run shorter than 10 seconds, up to 60 (or `<seconds>`, if more), and is `<seconds>` again after a longer one. |
 | `--every <interval>` | Run the command again `<interval>` after each run ends, whatever its status: a number of seconds, or with `s`, `m`, `h` or `d` after it (`90`, `30m`, `1h`, `1d`). Not with `--restart` or `--restart-on-failure`. See [Run it every so often: --every](#run-it-every-so-often---every). |
 | `--cron <expression>` | Run the command at the times a cron expression says, as in a crontab: `'*/15 9-17 * * mon-fri'`, `@daily`. Only one of `--restart`, `--restart-on-failure`, `--every` and `--cron`. See [Run it at set times: --cron](#run-it-at-set-times---cron). |
+| `--detach` | With `--restart`, `--restart-on-failure`, `--every` or `--cron`: once every value is read (and the passphrase asked), go on in the background and give the prompt back. Needs `--log`. See [In the background: --detach](#in-the-background---detach). |
+| `--log <file>` | With `--detach`: where the command's output and Folio's notes go, added to the end. Made private (`600`) when it is new. |
+| `--pid-file <file>` | With `--detach`: write the background Folio's pid there; removed when it ends. Refused when the pid in it still runs. |
 | `-h`, `--help` | Show the options and stop. Works without a store. |
 
 An `<entry>` is one of:
@@ -2227,8 +2230,8 @@ folio exec: 2026-12-12 10:47:13 started server (pid 5150)
 - **Stopping it:** Ctrl-C, or a TERM or HUP sent to Folio, sends the command a TERM, waits for
   it to end, and stops; Folio exits with the command's status. The command gets a TERM, not the
   Ctrl-C's INT: a command Folio starts this way ignores INT.
-- **A command that is not there** (status 127, or 126 when it cannot be run) on the first run
-  stops it at once.
+- **A command that is not there** is said before the first run, with status 127, and nothing
+  runs.
 - **The values** are exported in each run of the command only, never in Folio itself: anything
   that can read the command's environment (anything running as you) could read them already.
   Folio holds them in memory as long as it runs, and so does the command.
@@ -2292,6 +2295,38 @@ from 5 to the end), or a list of them (`1,15`, `mon-fri,sun`). A range runs upwa
   sleeps through a time skips it too: nothing is caught up.
 - An expression that is not one is refused before any value is read, saying what one looks like.
   Not taken: `@reboot`, a seconds field, and other schedulers' `L`, `W` and `#`.
+
+### In the background: --detach
+
+```bash
+folio exec --secrets --restart --detach --log ~/server.log --pid-file ~/server.pid db -- ./server
+```
+
+Asks for the passphrase and reads every value here, at the terminal, then goes on in the
+background and gives the prompt back:
+
+```text
+folio exec: runs in the background as pid 4242; its output and notes go to ~/server.log. To stop it: kill 4242
+```
+
+- **Only with a run again:** `--restart`, `--restart-on-failure`, `--every` or `--cron`.
+- **`--log <file>`** is needed: the command's output (stdout and stderr) and Folio's notes go to
+  its end. A new log is made private (`600`). The command's stdin is `/dev/null`.
+- **`--pid-file <file>`** gets the background Folio's pid, and is removed when it ends. A pid file
+  whose pid still runs is refused, before anything is read, so the same thing is not started
+  twice; one left by a Folio that ended is taken over.
+- **To stop it:** `kill <pid>` (a TERM), or `kill "$(cat ~/server.pid)"`: the command gets a TERM,
+  then Folio ends.
+- **To run it again now:** `kill -HUP <pid>` ends the run going on (a TERM to the command) and
+  starts it again at once, without a wait — with `--cron`, at the next time instead. This is what
+  a health check calls when the command no longer answers.
+- **It is not ended with the terminal** it was started in: Folio goes on in a process group of
+  its own, so the hang-up a closing terminal sends does not reach it. Logging out may still end
+  it, where the system ends a user's processes then (systemd's `KillUserProcesses=yes`), and a
+  reboot always does.
+- Everything else is as without `--detach`: the values read once and kept in Folio's memory
+  only, the notes, the waits. A command that is not there is said at the terminal, and nothing
+  goes on in the background.
 
 ---
 

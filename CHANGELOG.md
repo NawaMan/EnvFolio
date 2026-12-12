@@ -22,6 +22,12 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
   asked once and the values kept in Folio's memory. Five fields with `*`, numbers, ranges, steps,
   lists and names, or `@hourly` … `@yearly`; cron's either-day rule; one run at a time. See
   [Run it at set times: --cron](MANUAL.md#run-it-at-set-times---cron).
+- `folio exec --detach --log <file> [--pid-file <file>]`, with `--restart`, `--restart-on-failure`,
+  `--every` or `--cron`: the passphrase is asked and the values read at the terminal, then Folio
+  goes on in the background — in a process group of its own, so the end of the terminal does not
+  stop it — with the command's output and the notes in the log. `kill <pid>` stops it;
+  `kill -HUP <pid>` ends the run going on and starts it again at once, for a health check. See
+  [In the background: --detach](MANUAL.md#in-the-background---detach).
 
 ## 2.3.0 — 2026-12-10
 
