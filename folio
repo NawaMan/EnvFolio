@@ -4953,7 +4953,7 @@ function export-and-exec() {
 # Folio ends. <name> is the command's, for the notes. Never returns.
 function run-again() {
     local when=$1 delay=$2 name=$3 detached=$4 pid_file=$5 wait_for=$2 longest=60
-    local child="" stop=0 again=0 started lasted status=0 last_minute=""
+    local child="" child_signal=TERM stop=0 again=0 started lasted status=0 last_minute=""
     shift 5
     if [[ $when == cron ]]; then
         parse-cron "$delay"
@@ -4962,21 +4962,24 @@ function run-again() {
         (( delay <= longest )) || longest=$delay
     fi
     if (( detached )); then
-        trap 'stop=1 ; [[ -z $child ]] || kill -TERM "$child" 2>/dev/null' INT TERM
-        trap 'again=1 ; [[ -z $child ]] || kill -TERM "$child" 2>/dev/null' HUP
+        trap 'stop=1 ; [[ -z $child ]] || kill -"$child_signal" "$child" 2>/dev/null' INT TERM
+        trap 'again=1 ; [[ -z $child ]] || kill -"$child_signal" "$child" 2>/dev/null' HUP
         RUN_PID_FILE=$pid_file
         [[ -z $RUN_PID_FILE ]] || trap 'rm -f -- "$RUN_PID_FILE"' EXIT
     else
-        trap 'stop=1 ; [[ -z $child ]] || kill -TERM "$child" 2>/dev/null' INT TERM HUP
+        trap 'stop=1 ; [[ -z $child ]] || kill -"$child_signal" "$child" 2>/dev/null' INT TERM HUP
     fi
     while true; do
         if [[ $when == cron ]]; then
             # Each minute: sleep to the start of the next one, then see whether it matches.
             while true; do
+                # Folio's own sleep is stopped with a KILL: under bash 3.2 a TERM that comes before
+                # the fork has become sleep is caught by the copy of Folio there, and lost.
+                child_signal=KILL
                 sleep $(( 60 - 10#$(date +%S) )) &
                 child=$!
-                (( ! stop )) || kill -TERM "$child" 2>/dev/null
-                wait "$child"
+                (( ! stop )) || kill -KILL "$child" 2>/dev/null
+                wait-quietly "$child"
                 child=""
                 if (( stop )); then
                     run-note "stopped"
@@ -4999,6 +5002,7 @@ function run-again() {
         fi
         started=$SECONDS
         # <&0: the command's stdin is Folio's, as with exec (bash gives /dev/null to one run with &).
+        child_signal=TERM
         ( export-and-exec "$@" ) <&0 &
         child=$!
         # A signal that came before $! was known.
@@ -5032,10 +5036,12 @@ function run-again() {
         fi
         if [[ $when == every ]] || (( lasted >= 10 )); then wait_for=$delay ; fi
         run-note "$name exited with status $status after ${lasted}s; again in ${wait_for}s"
+        # A KILL for Folio's own sleep, as for cron's above.
+        child_signal=KILL
         sleep "$wait_for" &
         child=$!
-        (( ! (stop || again) )) || kill -TERM "$child" 2>/dev/null
-        wait "$child"
+        (( ! (stop || again) )) || kill -KILL "$child" 2>/dev/null
+        wait-quietly "$child"
         child=""
         if (( stop )); then
             run-note "stopped"
@@ -5051,6 +5057,14 @@ function run-again() {
             (( wait_for <= longest )) || wait_for=$longest
         fi
     done
+}
+
+# wait-quietly <pid>: wait until Folio's own sleep <pid> has ended, a KILL too, without the "Killed"
+# bash says on stderr for it (and so in the log).
+function wait-quietly() {
+    wait "$1" 2>/dev/null
+    while kill -0 "$1" 2>/dev/null; do wait "$1" 2>/dev/null ; done
+    return 0
 }
 
 # parse-cron <expression>: check a cron expression and set the CRON_* it is matched by: for each

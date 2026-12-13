@@ -97,8 +97,11 @@ gone()     { ! kill -0 "$1" 2>/dev/null ; }
     kill -HUP "$pid"
     wait-until lines-in "$RUNS" 2
     grep -q 'HUP: running sh again now' "$LOG"
+    # A TERM right after the run, as Folio starts its sleep, still stops it (bash 3.2 lost it once).
     kill -TERM "$pid"
     wait-until gone "$pid"
+    # Folio's own sleep, stopped with a KILL, leaves no "Killed" in the log.
+    [[ $(cat "$LOG") != *Killed* ]] || false
 }
 
 @test "exec --detach: lives on when the terminal it was started in ends" {
