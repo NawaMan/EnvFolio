@@ -21,9 +21,11 @@ jobs:
   # The runner starts steps with SIGPIPE ignored, and bash cannot undo that for its children:
   # `tr < /dev/urandom` (in `pass generate`, `text generate`) then never stops — on macOS it runs
   # forever and the test hangs. perl puts SIGPIPE back to default before running the tests.
+  # The limit is there to stop a hang: the suite takes 17 to 19 minutes here (December 2026), and
+  # 20 cancelled a slow run of it (#62).
   test-linux-bash5:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Install dependencies
