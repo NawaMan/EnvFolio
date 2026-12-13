@@ -25,7 +25,7 @@ teardown() {
 # A ready store holding texts web/user, note (two lines) and web/home, and a secret web/github
 # whose value also says "jane".
 make-store() {
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     "$FOLIO" insert text -t jane                  web/user < /dev/null
     "$FOLIO" insert text -m                       note     < <(printf 'call Jane\nbuy milk\n')

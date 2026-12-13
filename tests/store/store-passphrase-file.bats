@@ -27,7 +27,7 @@ setup() {
 
     # A store with a text and a secret, its key protected by "pw".
     gpg --batch --pinentry-mode loopback --passphrase pw \
-        --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+        --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     use-pinentry pw
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     "$FOLIO" insert text -t "https://example.com" web/home < /dev/null >/dev/null

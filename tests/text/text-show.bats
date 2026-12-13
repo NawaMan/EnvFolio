@@ -24,7 +24,7 @@ teardown() {
 
 # A ready store holding text web/user, a three-line text note, and a secret web/github.
 make-store() {
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     "$FOLIO" insert text -t jane web/user < /dev/null
     "$FOLIO" insert text -m      note     < <(printf 'one\ntwo\n\n')
@@ -134,7 +134,7 @@ fake-clipboard() {
 
 @test "show text: a text re-signed by another key in the keyring is refused" {
     make-store
-    gpg --batch --passphrase '' --quick-generate-key "Other <other@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Other <other@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     printf 'mallory\n' > "$FOLIO_STORE_DIR/web/user.txt"
     gpg --batch --yes --local-user other@example.com --detach-sign \
         --output "$FOLIO_STORE_DIR/web/user.txt.sig" "$FOLIO_STORE_DIR/web/user.txt"

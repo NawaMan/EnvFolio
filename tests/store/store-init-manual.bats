@@ -21,7 +21,7 @@ setup() {
     source "$FOLIO"
     [[ $STORE_PATH == "$SANDBOX"/* && $PASSWORD_STORE_DIR == "$SANDBOX"/* && $GNUPGHOME == "$SANDBOX"/* ]]
 
-    gpg --batch --passphrase '' --quick-generate-key "Jane Doe <jane@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Jane Doe <jane@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     JANE_FPR=$(list-secret-keys | cut -f1)
     [[ -n $JANE_FPR ]]
 }

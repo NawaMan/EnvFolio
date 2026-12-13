@@ -26,7 +26,7 @@ teardown() {
 
 # A ready store with a text and a secret, encrypted to a throwaway no-passphrase key.
 make-store() {
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     "$FOLIO" insert text -t "https://example.com" web/home < /dev/null >/dev/null
     "$FOLIO" insert secret web/github < <(printf 's3cr3t\ns3cr3t\n') >/dev/null

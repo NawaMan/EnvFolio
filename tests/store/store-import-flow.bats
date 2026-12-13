@@ -40,7 +40,7 @@ teardown() {
 
 # Here: a store with two texts and two secrets, exported whole to $EXPORT with the passphrase "pw".
 make-export() {
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     "$FOLIO" insert text -t "https://example.com" web/home < /dev/null >/dev/null
     "$FOLIO" insert text -t "jane" web/user < /dev/null >/dev/null
@@ -55,7 +55,7 @@ go-there() {
     gpgconf --kill all 2>/dev/null || true
     export GNUPGHOME="$SANDBOX/there-gnupg"
     export FOLIO_STORE_DIR="$SANDBOX/there"
-    gpg --batch --passphrase '' --quick-generate-key "Server <server@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Server <server@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     SERVER_FPR=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10 ; exit }')
 }
 

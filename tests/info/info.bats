@@ -24,7 +24,7 @@ teardown() {
 
 # A ready store holding text gh/user (two lines) and secret gh/token.
 make-store() {
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     printf 'jane\ndoe\n' | "$FOLIO" insert text -m gh/user
     printf 'S3CR3T-VALUE\n' | "$FOLIO" insert secret -m gh/token >/dev/null
@@ -114,7 +114,7 @@ field() { printf '%s\n' "$output" | awk -v l="$1" 'index($0, "  " l " ") == 1 { 
 
 @test "info: after an mv that re-encrypts the secret, the history still goes back to the earlier name" {
     make-store
-    gpg --batch --passphrase '' --quick-generate-key "Other <other@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Other <other@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     # A folder with its own key: pass mv re-encrypts what moves in, so its content is all new and git
     # sees no rename.
     pass init -p github other@example.com >/dev/null
@@ -134,7 +134,7 @@ field() { printf '%s\n' "$output" | awk -v l="$1" 'index($0, "  " l " ") == 1 { 
 
 @test "info: a secret encrypted to a key no longer in .gpg-id is STALE" {
     make-store
-    gpg --batch --passphrase '' --quick-generate-key "Other <other@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Other <other@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     echo other@example.com > "$FOLIO_STORE_DIR/.gpg-id"
     run "$FOLIO" info gh/token
     [ "$status" -eq 0 ]
@@ -178,7 +178,7 @@ fpr-of() { gpg --list-keys --with-colons "$1" | awk -F: '$1 == "fpr" { print $10
 @test "info: an email in .gpg-id stands for every key it matches" {
     make-store
     # --yes: gpg will not make a second key for a user id it has otherwise.
-    gpg --batch --yes --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --yes --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     # The second key with that email: the one made just now.
     local new ; new=$(gpg --list-keys --with-colons test@example.com | awk -F: '$1 == "pub" { n++ ; want = (n == 2) } $1 == "fpr" && want { print $10 ; want = 0 }')
     [ "$new" != "$(fpr-of test@example.com)" ]

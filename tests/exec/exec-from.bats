@@ -32,7 +32,7 @@ teardown() {
 # A store with texts gh/user, git/email, @nawa/gh/user and secrets gh/token, @nawa/gh/token,
 # exported (all of it, secrets too) to $FILE with the passphrase "export pass".
 make-export() {
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     "$FOLIO" insert text -t "shared-user"      gh/user         < /dev/null
     "$FOLIO" insert text -t "test@example.com" git/email       < /dev/null
@@ -104,7 +104,7 @@ left-clean() {
     make-export
     # Lock a second export to "there"'s key.
     GNUPGHOME="$SANDBOX/there-gnupg" gpg --batch --passphrase '' \
-        --quick-generate-key "Server <server@example.com>" default default never 2>/dev/null
+        --quick-generate-key "Server <server@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     GNUPGHOME="$SANDBOX/there-gnupg" gpg --armor --export server@example.com > "$SANDBOX/server.asc"
     "$FOLIO" export -o "$SANDBOX/to.folio" --secrets --to "$SANDBOX/server.asc" gh < /dev/null >/dev/null 2>&1
     go-there
