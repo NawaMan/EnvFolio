@@ -19,7 +19,7 @@ setup() {
     source "$BATS_TEST_DIRNAME/../../folio"
     [[ $STORE_PATH == "$SANDBOX"/* && $PASSWORD_STORE_DIR == "$SANDBOX"/* && $GNUPGHOME == "$SANDBOX"/* ]]
 
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     TEST_FPR=$(list-secret-keys | cut -f1)
     [[ -n $TEST_FPR ]]
 
@@ -66,7 +66,7 @@ teardown() {
 }
 
 @test "store-init: --key matching several keys fails" {
-    gpg --batch --passphrase '' --quick-generate-key "Other User <other@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Other User <other@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     run Init --key example.com
     [ "$status" -eq 1 ]
     [[ $output == *"More than one secret key matches"* ]] || false

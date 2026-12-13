@@ -37,7 +37,7 @@ teardown() {
 
 # A store with two texts and two secrets, encrypted to a throwaway no-passphrase key.
 make-store() {
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     "$FOLIO" insert text -t "https://example.com" web/home < /dev/null >/dev/null
     "$FOLIO" insert text -t "jane" web/user < /dev/null >/dev/null
@@ -48,7 +48,7 @@ make-store() {
 # The server's key, in its own GPG home; its public part in $SANDBOX/server.asc.
 make-server-key() {
     GNUPGHOME="$SANDBOX/there-gnupg" gpg --batch --passphrase '' \
-        --quick-generate-key "Server <server@example.com>" default default never 2>/dev/null
+        --quick-generate-key "Server <server@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     GNUPGHOME="$SANDBOX/there-gnupg" gpg --armor --export server@example.com > "$SANDBOX/server.asc"
 }
 
@@ -214,8 +214,8 @@ ALL=(aws/key.gpg web/github.gpg web/home.txt web/user.txt)
 
 @test "export flow: a --to file with two keys — asks for one by its fingerprint, nothing made" {
     mkdir -m 700 "$SANDBOX/two"
-    GNUPGHOME="$SANDBOX/two" gpg --batch --passphrase '' --quick-generate-key "One <one@example.com>" default default never 2>/dev/null
-    GNUPGHOME="$SANDBOX/two" gpg --batch --passphrase '' --quick-generate-key "Two <two@example.com>" default default never 2>/dev/null
+    GNUPGHOME="$SANDBOX/two" gpg --batch --passphrase '' --quick-generate-key "One <one@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
+    GNUPGHOME="$SANDBOX/two" gpg --batch --passphrase '' --quick-generate-key "Two <two@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     GNUPGHOME="$SANDBOX/two" gpg --armor --export > "$SANDBOX/two.asc"
     GNUPGHOME="$SANDBOX/two" gpgconf --kill all
     export-answering -- -o "$SANDBOX/out/items.folio" --to "$SANDBOX/two.asc" web

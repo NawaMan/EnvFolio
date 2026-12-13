@@ -32,7 +32,7 @@ teardown() {
 
 # A store with two texts and two secrets, encrypted to a throwaway no-passphrase key.
 make-store() {
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     "$FOLIO" insert text -t "https://example.com" web/home < /dev/null >/dev/null
     "$FOLIO" insert text -t "jane" web/user < /dev/null >/dev/null
@@ -46,7 +46,7 @@ go-there() {
     export GNUPGHOME="$SANDBOX/there-gnupg"
     export FOLIO_STORE_DIR="$SANDBOX/there"
     export PASSWORD_STORE_DIR="$FOLIO_STORE_DIR"
-    gpg --batch --passphrase '' --quick-generate-key "Server <server@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Server <server@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
 }
 
 # The one export file in $SANDBOX/out.
@@ -112,7 +112,7 @@ left-clean() {
 @test "MANUAL: export — lock it to the server's public key" {
     make-store
     GNUPGHOME="$SANDBOX/there-gnupg" gpg --batch --passphrase '' \
-        --quick-generate-key "Server <server@example.com>" default default never 2>/dev/null
+        --quick-generate-key "Server <server@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     GNUPGHOME="$SANDBOX/there-gnupg" gpg --armor --export server@example.com > "$SANDBOX/server.asc"
     run "$FOLIO" export -o "$SANDBOX/out/items.folio" --secrets --to "$SANDBOX/server.asc" web < /dev/null
     [ "$status" -eq 0 ]
@@ -238,7 +238,7 @@ left-clean() {
     make-store
     # An unlocked symmetric passphrase cannot be typed here, so lock to "there"'s key instead.
     GNUPGHOME="$SANDBOX/there-gnupg" gpg --batch --passphrase '' \
-        --quick-generate-key "Server <server@example.com>" default default never 2>/dev/null
+        --quick-generate-key "Server <server@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     GNUPGHOME="$SANDBOX/there-gnupg" gpg --armor --export server@example.com > "$SANDBOX/server.asc"
     "$FOLIO" export -o "$SANDBOX/out/items.folio" --secrets --to "$SANDBOX/server.asc" web aws < /dev/null >/dev/null 2>&1
     gpgconf --kill all 2>/dev/null || true

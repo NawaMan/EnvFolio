@@ -20,7 +20,7 @@ setup() {
     FOLIO="$BATS_TEST_DIRNAME/../../folio"
     XRAY="$BATS_TEST_DIRNAME/../../tools/x-ray.sh"
 
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     "$FOLIO" insert text -t "VISIBLE-TEXT" web/home < /dev/null >/dev/null
     "$FOLIO" insert secret web/github < <(printf 'TOPSECRET\nTOPSECRET\n') >/dev/null
@@ -74,7 +74,7 @@ shows-nothing-secret() {
 
 @test "x-ray: an export locked --to the server — opened there, with the export's own key inside" {
     GNUPGHOME="$SANDBOX/there" gpg --batch --passphrase '' \
-        --quick-generate-key "Server <server@example.com>" default default never 2>/dev/null
+        --quick-generate-key "Server <server@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     GNUPGHOME="$SANDBOX/there" gpg --armor --export server@example.com > "$SANDBOX/server.asc"
     "$FOLIO" export -o "$SANDBOX/out/to.folio" --secrets --to "$SANDBOX/server.asc" web < /dev/null >/dev/null 2>&1
     GNUPGHOME="$SANDBOX/there" run "$XRAY" --open "$SANDBOX/out/to.folio"

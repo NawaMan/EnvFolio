@@ -28,7 +28,7 @@ teardown() {
 # A ready store: texts gh/user, web/home, web/deep/x; secrets gh/token, web/github; and gh/both,
 # which is a text and a secret.
 make-store() {
-    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Test User <test@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     "$FOLIO" init --key test@example.com < /dev/null >/dev/null 2>&1
     local name
     for name in gh/user web/home web/deep/x gh/both; do
@@ -45,7 +45,7 @@ go-there() {
     export GNUPGHOME="$SANDBOX/there-gnupg"
     export FOLIO_STORE_DIR="$SANDBOX/there"
     export PASSWORD_STORE_DIR="$FOLIO_STORE_DIR"
-    gpg --batch --passphrase '' --quick-generate-key "Server <server@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Server <server@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
 }
 
 clean() { [ -z "$(git -C "$FOLIO_STORE_DIR" status --porcelain)" ] ; }

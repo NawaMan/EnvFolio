@@ -53,7 +53,7 @@ init-answering() {
 }
 
 add-existing-key() {
-    gpg --batch --passphrase '' --quick-generate-key "Old Key <old@example.com>" default default never 2>/dev/null
+    gpg --batch --passphrase '' --quick-generate-key "Old Key <old@example.com>" default default never 2>>"$SANDBOX/gpg.err" || { echo "GPG-KEYGEN-FAILED:" >&2; cat "$SANDBOX/gpg.err" >&2; ls -la "$GNUPGHOME" >&2; false; }
     OLD_FPR=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10 ; exit }')
     [[ -n $OLD_FPR ]]
 }
