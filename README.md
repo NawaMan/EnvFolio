@@ -173,7 +173,7 @@ no `+` — and takes one already in the store (from plain `pass`, say) as it is.
 | `folio <action> text\|secret` | `show`, `insert`, `edit`, `generate`, `rm`, `mv`, `cp`, `find` (by name), `grep` (by value) |
 | `folio generate text\|secret --as uuid\|hex\|int` | A UUID (any version), random hex or a number in a range, instead of random characters |
 | `folio rotate [text\|secret] <name>` | A new value for a generated item, made the way it was made then (kept in `<name>.txt.gen` / `.gpg.gen`) |
-| `folio exec` | Run a command with items as environment variables |
+| `folio exec` | Run a command with items as environment variables — once, again whenever it exits (`--restart`), every so often (`--every 1h`), or at set times (`--cron '30 2 * * *'`) |
 | `folio shell` | Start a shell with items as environment variables |
 | `folio check vars` | Check how vars files are written |
 | `folio vars ls` / `populate` | List the items vars files name; ask for the ones the store does not have (a text or a secret?) |
@@ -276,6 +276,22 @@ folio exec --from app2-prod.folio --secrets --vars server.vars --all -- ./deploy
 ```
 
 See [Feeding a command](MANUAL.md#feeding-a-command-contract-store-and-namespaces).
+
+## Running unattended
+
+For a job that runs while nobody is there to type the passphrase — a server kept running, a sync
+every hour, a backup at night — Folio asks once, then keeps the **values** (never the passphrase)
+in its memory and runs the command again and again:
+
+```bash
+folio exec --secrets --vars server.vars --restart --detach --log ~/server.log --pid-file ~/server.pid -- ./server
+folio exec --secrets gh --every 1h -- ./sync.sh
+folio exec --secrets db --cron '30 2 * * *' -- ./backup.sh
+```
+
+`--detach` goes on in the background; `kill -HUP <pid>` runs the command again at once, for a
+health check. See [Running unattended](MANUAL.md#running-unattended): what ends it, health checks,
+and a job started at boot with no one there.
 
 ## Security model
 

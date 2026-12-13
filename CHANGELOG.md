@@ -4,6 +4,34 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
 
 ## Unreleased
 
+### Added
+
+- `folio exec --restart` and `--restart-on-failure`: run the command again whenever it exits (or
+  only when it fails), as a supervisor does. The values are read once, at the start — the
+  passphrase is asked then and only then — and Folio keeps them, never the passphrase, in its own
+  memory, exported only in each run of the command. It waits a second before a run again
+  (`--restart-delay <seconds>`), twice as long after each run shorter than 10 seconds, up to a
+  minute; says on stderr when each run starts and ends; and on Ctrl-C, TERM or HUP sends the
+  command a TERM and stops. See [Run it again: --restart](MANUAL.md#run-it-again---restart).
+- `folio exec --every <interval>` (`90`, `30m`, `1h`, `1d`): run the command, then again
+  `<interval>` after each run ends, whatever its status — like cron, with the passphrase asked once
+  and the values kept in Folio's memory, as `--restart` does. See
+  [Run it every so often: --every](MANUAL.md#run-it-every-so-often---every).
+- `folio exec --cron <expression>`: run the command at the times a cron expression says, as a
+  crontab line does (`'30 2 * * *'`, `'*/15 9-17 * * mon-fri'`, `@daily`) — with the passphrase
+  asked once and the values kept in Folio's memory. Five fields with `*`, numbers, ranges, steps,
+  lists and names, or `@hourly` … `@yearly`; cron's either-day rule; one run at a time. See
+  [Run it at set times: --cron](MANUAL.md#run-it-at-set-times---cron).
+- `folio exec --detach --log <file> [--pid-file <file>]`, with `--restart`, `--restart-on-failure`,
+  `--every` or `--cron`: the passphrase is asked and the values read at the terminal, then Folio
+  goes on in the background — in a process group of its own, so the end of the terminal does not
+  stop it — with the command's output and the notes in the log. `kill <pid>` stops it;
+  `kill -HUP <pid>` ends the run going on and starts it again at once, for a health check. See
+  [In the background: --detach](MANUAL.md#in-the-background---detach).
+- MANUAL: [Running unattended](MANUAL.md#running-unattended) — which option for which job, what
+  ends it, health checks from outside (`kill -HUP`) and inside (a wrapper script), and a job
+  started at boot with an export locked to the machine's own key.
+
 ## 2.3.0 — 2026-12-10
 
 ### Added

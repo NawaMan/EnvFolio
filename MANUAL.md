@@ -32,6 +32,8 @@ keyboard has a matching test in `tests/` named `MANUAL: <command> — <example>`
   [Without a prompt](#passphrases-without-a-prompt) ·
   [Never asked, on a machine you trust](#never-asked-on-a-machine-you-trust) ·
   [Leave no passphrase behind](#leave-no-passphrase-behind)
+- **Unattended:** [Running unattended](#running-unattended) — a server kept running, a job every
+  hour or at set times, health checks, starting at boot
 - **Scripts:** [Just the output](#just-the-output) (`-q`, `--quiet`)
 
 ---
@@ -1721,7 +1723,10 @@ on a command line, into a file, or on the screen.
 ```
 folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
            [--tag <tag>]... [--use <@namespace>]... [--vars <file>]... [--store-passphrase-fd <n>]
-           [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]] <entry>... -- <command> [<arg>...]
+           [--from <export> [--file-passphrase-fd <n>] [--key-passphrase-fd <n>]]
+           [--restart|--restart-on-failure [--restart-delay <seconds>]
+            | --every <interval> | --cron <expression>]
+           [--detach --log <file> [--pid-file <file>]] <entry>... -- <command> [<arg>...]
 ```
 
 | Option | Meaning |
@@ -1739,6 +1744,14 @@ folio exec [-s|--secrets] [-a|--all] [-n|--names|--debug|--confirm] [--plain]
 | `--file-passphrase-fd <n>` | With `--from`: the file's passphrase, from the first line of file descriptor `<n>`, e.g. `--file-passphrase-fd 3 3< pass.txt`. stdin stays the command's. |
 | `--key-passphrase-fd <n>` | With `--from`: the passphrase of the export's own key, if one was set on it when it was exported, from the first line of file descriptor `<n>`, instead of gpg's prompt. |
 | `--store-passphrase-fd <n>` | Without `--from`: the store key's passphrase (to read the secrets), from the first line of file descriptor `<n>`, instead of gpg's prompt. See [Passphrases without a prompt](#passphrases-without-a-prompt). |
+| `--restart` | Run the command again whenever it exits, with the values read once at the start. See [Run it again: --restart](#run-it-again---restart). |
+| `--restart-on-failure` | The same, only when it exits with a status other than 0; a 0 ends it. |
+| `--restart-delay <seconds>` | With `--restart` or `--restart-on-failure`: the first wait before a run again, 1 by default. It doubles after each run shorter than 10 seconds, up to 60 (or `<seconds>`, if more), and is `<seconds>` again after a longer one. |
+| `--every <interval>` | Run the command again `<interval>` after each run ends, whatever its status: a number of seconds, or with `s`, `m`, `h` or `d` after it (`90`, `30m`, `1h`, `1d`). Not with `--restart` or `--restart-on-failure`. See [Run it every so often: --every](#run-it-every-so-often---every). |
+| `--cron <expression>` | Run the command at the times a cron expression says, as in a crontab: `'*/15 9-17 * * mon-fri'`, `@daily`. Only one of `--restart`, `--restart-on-failure`, `--every` and `--cron`. See [Run it at set times: --cron](#run-it-at-set-times---cron). |
+| `--detach` | With `--restart`, `--restart-on-failure`, `--every` or `--cron`: once every value is read (and the passphrase asked), go on in the background and give the prompt back. Needs `--log`. See [In the background: --detach](#in-the-background---detach). |
+| `--log <file>` | With `--detach`: where the command's output and Folio's notes go, added to the end. Made private (`600`) when it is new. |
+| `--pid-file <file>` | With `--detach`: write the background Folio's pid there; removed when it ends. Refused when the pid in it still runs. |
 | `-h`, `--help` | Show the options and stop. Works without a store. |
 
 An `<entry>` is one of:
@@ -1809,7 +1822,9 @@ in `folio show text`; each secret is decrypted with `pass show`, so gpg may ask 
 passphrase. **All or nothing:** every entry is checked and read before the command starts; if one
 fails, the command does not run and Folio exits 1.
 
-**The command** replaces Folio (`exec`), so its exit status, signals and input/output are its own.
+**The command** replaces Folio (`exec`), so its exit status, signals and input/output are its own
+(with `--restart`, `--every` or `--cron`, Folio stays, to run it again: see [Run it again:
+--restart](#run-it-again---restart)).
 It gets the caller's environment plus the loaded variables, which override any of the same name.
 Folio's own `PASSWORD_STORE_DIR` is not passed on: the caller's value is put back, or it is unset.
 It runs as typed, **without a shell**: for `$VAR`, pipes or `&&`, run one —
@@ -2190,6 +2205,130 @@ Anyone who has both the file and its passphrase has its items: bring them to the
 different routes. With a file locked to your key, the passphrase never travels — for instance,
 lock it to your own key, and forward your gpg-agent to the machine over SSH, so the key stays on
 yours.
+
+### Run it again: --restart
+
+```bash
+folio exec --secrets --restart db -- ./server
+```
+
+Runs `./server` with the entries under `db/`, and runs it again whenever it exits — a supervisor,
+for a command that must keep running. The passphrase is asked once, at the start, when every value
+is read; then Folio keeps the **values** — never the passphrase — in its own memory, for as long
+as it runs, and needs nothing more to run the command again. Nothing is written anywhere.
+
+```text
+folio exec: 2026-12-12 10:00:00 started server (pid 4242)
+folio exec: 2026-12-12 10:47:12 server exited with status 1 after 2832s; again in 1s
+folio exec: 2026-12-12 10:47:13 started server (pid 5150)
+```
+
+- **When:** `--restart` runs it again after every exit; `--restart-on-failure` only after an exit
+  status other than 0, and a 0 ends Folio, with 0.
+- **How soon:** a second after it exits (`--restart-delay <seconds>` to change it); after each run
+  shorter than 10 seconds, twice as long as the last wait, up to a minute — so a command that
+  fails at once is not run over and over — and the first wait again after a longer run.
+- **The notes** on stderr say when each run starts and ends, with the time; `-q` leaves them out.
+- **Stopping it:** Ctrl-C, or a TERM or HUP sent to Folio, sends the command a TERM, waits for
+  it to end, and stops; Folio exits with the command's status. The command gets a TERM, not the
+  Ctrl-C's INT: a command Folio starts this way ignores INT.
+- **A command that is not there** is said before the first run, with status 127, and nothing
+  runs.
+- **The values** are exported in each run of the command only, never in Folio itself: anything
+  that can read the command's environment (anything running as you) could read them already.
+  Folio holds them in memory as long as it runs, and so does the command.
+- **They are read once.** A value changed in the store reaches the command only when Folio itself
+  is started again. A reboot, or anything else that ends Folio, ends it all: someone has to start
+  it again, and type the passphrase.
+
+### Run it every so often: --every
+
+```bash
+folio exec --secrets --every 1h gh -- ./sync.sh
+```
+
+Runs `./sync.sh` with the entries under `gh/`, then again an hour after it ends, and so on — like
+cron, with the passphrase asked once, at the start. Everything said of `--restart` above holds:
+the values are read once and kept in Folio's memory, the notes, stopping it, a command that is not
+there.
+
+- `<interval>` is a number of seconds, or with `s`, `m`, `h` or `d` after it: `90`, `30m`, `1h`,
+  `1d`.
+- The wait starts when a run **ends**, so runs never overlap, and a run that takes 10 minutes every
+  hour starts 70 minutes after the last one started.
+- A run that fails is said in the notes, and the next one comes as usual, `<interval>` later.
+- The first run is at once, when Folio starts.
+
+### Run it at set times: --cron
+
+```bash
+folio exec --secrets --cron '30 2 * * *' db -- ./backup.sh        # at 02:30 every day
+folio exec --cron '*/15 9-17 * * mon-fri' web -- ./check.sh        # every 15 minutes, office hours
+```
+
+Runs the command at the times a cron expression says, as a crontab line does — but with the
+entries as environment variables, the passphrase asked once, at the start, and the values kept in
+Folio's memory, as with `--restart` above (the notes, stopping it, a command that is not there).
+
+The expression is five fields, **minute hour day month weekday**, quoted so the shell leaves the
+`*` alone:
+
+| Field | Values | Names |
+| --- | --- | --- |
+| minute | 0–59 | |
+| hour | 0–23 | |
+| day of the month | 1–31 | |
+| month | 1–12 | `jan` … `dec` |
+| day of the week | 0–7, Sunday 0 or 7 | `sun` … `sat` |
+
+Each field is `*` (every value), a number, a range (`9-17`), a step (`*/15`; `0-30/10`; `5/10`,
+from 5 to the end), or a list of them (`1,15`, `mon-fri,sun`). A range runs upwards: as `sun` is
+0, Monday to Sunday is `mon-7` (or `*`), not `mon-sun`. Or the whole expression is one of
+`@hourly` (`0 * * * *`), `@daily` or `@midnight` (`0 0 * * *`), `@weekly` (`0 0 * * 0`),
+`@monthly` (`0 0 1 * *`), `@yearly` or `@annually` (`0 0 1 1 *`).
+
+- **Cron's rule for the day:** when both the day of the month and the day of the week are given
+  (neither starts with `*`), a day that matches either one is enough: `0 9 1 * mon` runs on the
+  1st and on every Monday.
+- **Local time**, as `date` gives it. On a day the clock changes (summer time), a time the
+  change skips does not run, and a time it brings twice may run twice.
+- **The first run** waits for the first time the expression says; Folio says so when it starts.
+- **One run at a time:** a time that comes while a run is still going is skipped. A machine that
+  sleeps through a time skips it too: nothing is caught up.
+- An expression that is not one is refused before any value is read, saying what one looks like.
+  Not taken: `@reboot`, a seconds field, and other schedulers' `L`, `W` and `#`.
+
+### In the background: --detach
+
+```bash
+folio exec --secrets --restart --detach --log ~/server.log --pid-file ~/server.pid db -- ./server
+```
+
+Asks for the passphrase and reads every value here, at the terminal, then goes on in the
+background and gives the prompt back:
+
+```text
+folio exec: runs in the background as pid 4242; its output and notes go to ~/server.log. To stop it: kill 4242
+```
+
+- **Only with a run again:** `--restart`, `--restart-on-failure`, `--every` or `--cron`.
+- **`--log <file>`** is needed: the command's output (stdout and stderr) and Folio's notes go to
+  its end. A new log is made private (`600`). The command's stdin is `/dev/null`.
+- **`--pid-file <file>`** gets the background Folio's pid, and is removed when it ends. A pid file
+  whose pid still runs is refused, before anything is read, so the same thing is not started
+  twice; one left by a Folio that ended is taken over.
+- **To stop it:** `kill <pid>` (a TERM), or `kill "$(cat ~/server.pid)"`: the command gets a TERM,
+  then Folio ends.
+- **To run it again now:** `kill -HUP <pid>` ends the run going on (a TERM to the command) and
+  starts it again at once, without a wait — with `--cron`, at the next time instead. This is what
+  a health check calls when the command no longer answers (see [Health checks](#health-checks)).
+- **It is not ended with the terminal** it was started in: Folio goes on in a process group of
+  its own, so the hang-up a closing terminal sends does not reach it. Logging out may still end
+  it, where the system ends a user's processes then (systemd's `KillUserProcesses=yes`), and a
+  reboot always does.
+- Everything else is as without `--detach`: the values read once and kept in Folio's memory
+  only, the notes, the waits. A command that is not there is said at the terminal, and nothing
+  goes on in the background.
 
 ---
 
@@ -3018,6 +3157,119 @@ export FOLIO_FRESH_PASSPHRASE=1     # 0, or unset, to turn it off
   all.
 - It needs `gpg-connect-agent`, which comes with gpg. A command killed outright (`kill -9`) cannot
   make the agent forget.
+
+---
+
+## Running unattended
+
+A job that runs while nobody is there — a server kept running, a sync every hour, a backup at
+night — needs its items when there is no one to type the store key's passphrase. Folio never
+keeps the passphrase. It keeps the **values** instead: `folio exec` with
+[`--restart`](#run-it-again---restart), [`--every`](#run-it-every-so-often---every) or
+[`--cron`](#run-it-at-set-times---cron) asks for the passphrase once, reads every value, and then
+runs the command again and again, holding those values (and only those) in its memory, for as
+long as it runs. [`--detach`](#in-the-background---detach) lets it go on in the background.
+
+| The job | Run it with |
+| --- | --- |
+| A server that must keep running | `folio exec --restart --detach --log <file> … -- ./server` |
+| Something every so often | `folio exec --every 1h --detach --log <file> … -- ./sync.sh` |
+| Something at set times | `folio exec --cron '30 2 * * *' --detach --log <file> … -- ./backup.sh` |
+| A job started at boot, with no one there at all | an export locked to the machine's own key — [below](#started-at-boot-with-no-one-there) |
+
+A vars file keeps what the job gets to what it needs — every run gets every value Folio was
+started with:
+
+```bash
+folio exec --secrets --vars server.vars --restart \
+      --detach --log ~/server.log --pid-file ~/server.pid -- ./server
+```
+
+### What ends it
+
+Folio holds the values only while it runs. Whatever ends it — a reboot, an out-of-memory kill,
+`kill <pid>` — ends the job too, and someone has to start it again and type the passphrase. Also:
+
+- **Logging out**, on a Linux system set to end a user's processes then (systemd-logind's
+  `KillUserProcesses=yes`; most distributions leave it off). `loginctl enable-linger` keeps them.
+- **The terminal's end** does not end a `--detach`ed Folio. Without `--detach`, Folio ends with
+  its terminal: run it in `tmux` or `screen` to keep it.
+- **A changed value** in the store does not reach the job until Folio is started again.
+
+### Health checks
+
+Folio does not check that a server still answers — only that it still runs. A check stays outside
+Folio, and needs neither the passphrase nor any value: it only has to end the run, and Folio
+starts it again, with the values it holds.
+
+**From the outside**, with `--detach` and `--pid-file`: `kill -HUP` makes Folio end the run going
+on and start it again at once. A plain crontab line will do, as it needs no secret:
+
+```bash
+* * * * *  curl -fsS -m 5 http://localhost:8080/health > /dev/null || kill -HUP "$(cat ~/server.pid)"
+```
+
+Or monit, for example — have it only signal Folio, never start it (that would need the
+passphrase):
+
+```text
+check process server with pidfile /home/me/server.pid
+    if failed host localhost port 8080 protocol http request "/health"
+        then exec "/bin/sh -c 'kill -HUP $(cat /home/me/server.pid)'"
+```
+
+**From the inside**: make the command a small script that runs the server and a check next to it,
+and stops the server when the check fails; the script then ends, and `--restart` runs it again:
+
+```sh
+#!/bin/sh
+# run-server.sh: ./server, stopped when /health stops answering.
+./server & server=$!
+trap 'kill "$server" 2>/dev/null' TERM INT HUP
+( while sleep 30; do
+      curl -fsS -m 5 http://localhost:8080/health > /dev/null || { kill "$server" 2>/dev/null; exit; }
+  done ) &
+checker=$!
+wait "$server"; status=$?
+kill "$checker" 2>/dev/null
+exit "$status"
+```
+
+```bash
+folio exec --secrets --vars server.vars --restart --detach --log ~/server.log -- ./run-server.sh
+```
+
+The `trap` passes Folio's TERM on to the server, so stopping Folio stops it too.
+
+### Started at boot, with no one there
+
+A job that must start by itself — at boot, from systemd or launchd — has no one to type a
+passphrase, so it cannot open the store. Give it only what it needs, in an export locked to a key
+of the machine's own:
+
+```bash
+# on the machine, once: a key of its own, with no passphrase, and its public key
+gpg --batch --passphrase '' --quick-generate-key "job@machine" default default never
+gpg --armor --export job@machine > machine.asc
+# here: only what the job needs, locked to that key (to "a passphrase on the export's own key
+# too?", keep the default, no: nobody will be there to type it)
+folio export --secrets --vars job.vars --to machine.asc -o job.folio
+# on the machine, from the unit, at boot — no store, nothing asked:
+folio exec --from job.folio --secrets --vars job.vars -- ./job.sh
+```
+
+Anyone who can act as that machine's user can open `job.folio`, but it holds only the job's
+items, never the store or its key. Change a value: export it again. (Or name a passphrase file
+with [`FOLIO_STORE_PASSPHRASE_FILE`](#never-asked-on-a-machine-you-trust) — the whole store,
+then, for anyone who can read the file.)
+
+### What is exposed
+
+The values are in Folio's memory and in the command's environment while the job runs —
+anything that runs as you (or as root) can read both, as it could read the command's
+environment with a plain `folio exec`. Nothing is written to a file, the log included, unless the
+command itself prints a value. The passphrase is not kept anywhere: Folio has no way to read the
+store again, and needs none.
 
 ---
 
