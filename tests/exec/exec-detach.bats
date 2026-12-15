@@ -180,3 +180,85 @@ gone()     { ! kill -0 "$1" 2>/dev/null ; }
     [ ! -e "$LOG" ]
     [ ! -e "$PID_FILE" ]
 }
+
+@test "exec --detach: a log that is a symbolic link is refused, before anything is read" {
+    : > "$SANDBOX/elsewhere"
+    ln -s "$SANDBOX/elsewhere" "$LOG"
+    run --separate-stderr "$FOLIO" exec --restart --detach --log "$LOG" gh -- true
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"exec: the log $LOG is a symbolic link; name the file itself."* ]] || false
+    # Dangling, too: Folio would make the file it leads to.
+    rm "$LOG" "$SANDBOX/elsewhere"
+    ln -s "$SANDBOX/elsewhere" "$LOG"
+    run --separate-stderr "$FOLIO" exec --restart --detach --log "$LOG" gh -- true
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"is a symbolic link"* ]] || false
+    [ ! -e "$SANDBOX/elsewhere" ]
+}
+
+@test "exec --detach: a log others can read or write is refused, with how to make it private" {
+    : > "$LOG"
+    chmod 644 "$LOG"
+    run --separate-stderr "$FOLIO" exec --restart --detach --log "$LOG" gh -- true
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"exec: other users can read or write the log $LOG. To make it private:"*"chmod 600 $LOG"* ]] || false
+    chmod 620 "$LOG"
+    run --separate-stderr "$FOLIO" exec --restart --detach --log "$LOG" gh -- true
+    [ "$status" -eq 1 ]
+    # A private one that is there is taken, and added to.
+    chmod 600 "$LOG"
+    echo "before" > "$LOG"
+    run --separate-stderr "$FOLIO" exec --restart --detach --log "$LOG" --pid-file "$PID_FILE" \
+        gh -- sh -c 'echo run >> "$RUNS" ; exec sleep 60' 3>&-
+    [ "$status" -eq 0 ]
+    wait-until lines-in "$RUNS" 1
+    [ "$(head -n 1 "$LOG")" = before ]
+}
+
+@test "exec --detach: a log that is not a file is refused" {
+    mkdir "$LOG"
+    run --separate-stderr "$FOLIO" exec --restart --detach --log "$LOG" gh -- true
+    [ "$status" -eq 1 ]
+}
+
+@test "exec --detach: a pid file that is a symbolic link is refused, and what it leads to is left alone" {
+    echo "keep" > "$SANDBOX/elsewhere"
+    ln -s "$SANDBOX/elsewhere" "$PID_FILE"
+    run --separate-stderr "$FOLIO" exec --restart --detach --log "$LOG" --pid-file "$PID_FILE" gh -- true
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"exec: the pid file $PID_FILE is a symbolic link; name the file itself."* ]] || false
+    [ "$(cat "$SANDBOX/elsewhere")" = keep ]
+    PID_FILE=""
+}
+
+@test "check-run-file: a log or a pid file that is someone else's is refused" {
+    : > "$LOG" ; chmod 600 "$LOG"
+    : > "$PID_FILE"
+    run bash -c 'source "$1"; is-own-file() { return 1; }; check-run-file exec log "$2"' \
+        _ "$FOLIO" "$LOG"
+    [ "$status" -eq 1 ]
+    [[ $output == *"exec: the log $LOG is not yours, so it is not used."* ]] || false
+    run bash -c 'source "$1"; is-own-file() { return 1; }; check-run-file exec pid "$2"' \
+        _ "$FOLIO" "$PID_FILE"
+    [ "$status" -eq 1 ]
+    [[ $output == *"exec: the pid file $PID_FILE is not yours, so it is not used."* ]] || false
+    # Yours: taken.
+    run bash -c 'source "$1"; check-run-file exec log "$2" && check-run-file exec pid "$3"' \
+        _ "$FOLIO" "$LOG" "$PID_FILE"
+    [ "$status" -eq 0 ]
+    PID_FILE=""
+}
+
+@test "exec --detach: Folio keeps no core dump; the command gets the limit Folio was started with" {
+    [[ -r /proc/self/limits ]] || skip "no /proc/<pid>/limits here"
+    hard=$(ulimit -H -c)
+    [[ $hard != 0 ]] || skip "core dumps are off here (hard limit 0)"
+    run --separate-stderr bash -c 'ulimit -S -c "$1" ; shift ; exec "$@"' _ "$hard" \
+        "$FOLIO" exec --restart --detach --log "$LOG" --pid-file "$PID_FILE" \
+        gh -- sh -c 'ulimit -c >> "$RUNS" ; exec sleep 60' 3>&-
+    [ "$status" -eq 0 ]
+    wait-until lines-in "$RUNS" 1
+    [ "$(cat "$RUNS")" = "$hard" ]
+    pid=$(cat "$PID_FILE")
+    grep -E '^Max core file size +0 ' "/proc/$pid/limits"
+}

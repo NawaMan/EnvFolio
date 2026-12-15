@@ -3271,6 +3271,15 @@ environment with a plain `folio exec`. Nothing is written to a file, the log inc
 command itself prints a value. The passphrase is not kept anywhere: Folio has no way to read the
 store again, and needs none.
 
+- **The log** may still get a value the command prints, so Folio keeps it private: it makes a new
+  one `600`, and refuses one that is a symbolic link, someone else's, or one others can read or
+  write (`chmod 600 <file>`). A `--pid-file` is refused too when it is a symbolic link or not yours.
+- **No core dump.** Folio turns its own core dumps off before it reads a value, so a crash or a
+  `kill -QUIT` cannot write the values to a file. The command gets the limit Folio was started with.
+- **Swap.** A shell cannot lock its memory, so on a machine that swaps, the values can be paged out
+  to disk with the rest of Folio's memory — as they can be with the command's. On a machine where
+  that matters, use encrypted swap, or none.
+
 ---
 
 ## Just the output

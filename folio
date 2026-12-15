@@ -344,6 +344,38 @@ function is-own-dir() {
     [[ -O $1 ]]
 }
 
+# Whether only its owner can read or write file $1: no group or other bits in its `ls -lL` mode.
+function is-private-file() {
+    local mode
+    mode=$(ls -lL "$1" 2>/dev/null) || return 1
+    [[ ${mode:4:6} == ------ ]]
+}
+
+# Whether the user owns file $1 (a function, so tests can stand in for another owner).
+function is-own-file() {
+    [[ -O $1 ]]
+}
+
+# check-run-file <how> <log|pid> <file>: for exec --detach, before anything is read or asked —
+# die unless <file> is safe to write: never a symlink (it could lead anywhere), and, when it is
+# there, a regular file of the user's own. The log is made private (600) when it is new, and must
+# be private: what the command prints may carry a value. Checked after the log is made, so a link
+# put there in between is caught too.
+function check-run-file() {
+    local how=$1 kind=$2 file=$3 what="the log"
+    [[ $kind == log ]] || what="the pid file"
+    [[ ! -L $file ]] || die "$how: $what $file is a symbolic link; name the file itself."
+    if [[ $kind == log ]]; then
+        ( umask 077 ; : >> "$file" ) 2>/dev/null || die "$how: cannot write to the log $file."
+        [[ ! -L $file ]] || die "$how: $what $file is a symbolic link; name the file itself."
+    fi
+    [[ -e $file ]] || return 0
+    [[ -f $file ]]         || die "$how: $what $file is not a regular file."
+    is-own-file "$file"    || die "$how: $what $file is not yours, so it is not used."
+    [[ $kind != log ]] || is-private-file "$file" \
+        || die "$how: other users can read or write the log $file. To make it private:"$'\n'"    chmod 600 $file"
+}
+
 # Whether the store's folder exists and is someone else's, or open to other users.
 function is-unsafe-store() {
     [[ -d $STORE_PATH ]] || return 1
@@ -4538,10 +4570,11 @@ Options:
       --detach        With --restart, --restart-on-failure, --every or --cron: once the values are
                       read, go on in the background, and give the prompt back.
   --log <file>        With --detach: where the command's output and Folio's notes go (added to
-                      the end; made private, 600, when it is new). Needed with --detach.
+                      the end; made private, 600, when it is new). Needed with --detach. Refused
+                      when it is a symbolic link, not yours, or others can read or write it.
   --pid-file <file>   With --detach: write the background Folio's pid there, to stop it with
                       kill "$(cat <file>)"; removed when it ends. Refused when the pid in it
-                      still runs.
+                      still runs, or it is a symbolic link or not yours.
   -h, --help          Show this help and stop.
 HELP
 }
@@ -4697,11 +4730,12 @@ function exec-with-entries() {
         [[ -n $log_file ]] \
             || die "$how: --detach needs --log <file>, for the command's output and Folio's notes."
     fi
-    # Before any value is read, or the passphrase asked: the log can be written, and the pid file
-    # names no Folio that still runs.
+    # Before any value is read, or the passphrase asked: the log can be written and is the user's
+    # own and private, and the pid file is the user's own and names no Folio that still runs.
     if (( detach && ! only_names )); then
-        ( umask 077 ; : >> "$log_file" ) 2>/dev/null || die "$how: cannot write to the log $log_file."
+        check-run-file "$how" log "$log_file"
         if [[ -n $pid_file ]]; then
+            check-run-file "$how" pid "$pid_file"
             local running=""
             [[ ! -f $pid_file ]] || read -r running < "$pid_file" || true
             if [[ $running =~ ^[0-9]+$ ]] && kill -0 "$running" 2>/dev/null; then
@@ -4777,6 +4811,10 @@ function exec-with-entries() {
             exit 1
         fi
     fi
+    # No core dump of Folio from here on: it would hold every value read — for days, with a run
+    # again (--restart, --every, --cron). The command gets the limit back (export-and-exec).
+    CORE_LIMIT=$(ulimit -S -c)
+    ulimit -S -c 0
     (( only_names )) || unlock-store-key
     load-entries "$how" "$secrets" "$only_names" ${entries[@]+"${entries[@]}"}
     (( only_names )) && { print-entry-names ; return 0 ; }
@@ -4907,6 +4945,8 @@ function open-store-or-export() {
     fi
 }
 
+# The soft core limit Folio was started with, when exec-with-entries set it to 0 (else empty).
+CORE_LIMIT=""
 # export-and-exec <var>=<value>... --|--check <command> [<arg>...]
 # Export each, check that the command will really get it, then exec. Only positional parameters,
 # so no loaded name can clobber what this needs; the check catches the names bash keeps for
@@ -4914,6 +4954,9 @@ function open-store-or-export() {
 function export-and-exec() {
     # The command gets the environment Folio was started with, not a GPG_TTY set-gpg-tty added.
     (( ! GPG_TTY_SET )) || unset GPG_TTY
+    # Nor Folio's core limit of 0: its own, given back before any value is exported (a loaded name
+    # could be CORE_LIMIT).
+    [[ -z $CORE_LIMIT ]] || ulimit -S -c "$CORE_LIMIT" 2>/dev/null || true
     while [[ $1 != -- && $1 != --check ]]; do
         set -- "${1%%=*}" "$@"
         # shellcheck disable=SC2163  # $2 is <var>=<value>, exported as written

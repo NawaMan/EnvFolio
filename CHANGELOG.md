@@ -4,6 +4,16 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
 
 ## Unreleased
 
+### Changed
+
+- `folio exec --detach`: the `--log` is refused when it is a symbolic link, someone else's, or
+  others can read or write it (`chmod 600 <file>`) — what the command prints may carry a value; a
+  `--pid-file` when it is a symbolic link or someone else's. Checked before anything is read.
+- `folio exec` and `folio shell` turn Folio's own core dumps off before they read a value, so a
+  Folio that runs for days with `--restart`, `--every` or `--cron` cannot dump them to a file; the
+  command still gets the limit Folio was started with. See
+  [What is exposed](MANUAL.md#what-is-exposed).
+
 ## 2.4.0 — 2026-12-13
 
 ### Added

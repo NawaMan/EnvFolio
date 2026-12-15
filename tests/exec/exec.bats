@@ -410,3 +410,18 @@ folio exec: left out 1 secret(s) under 'gh'; add --secrets to load them." ]
     run "$FOLIO" shell
     [ "$status" -eq 1 ]
 }
+
+@test "exec: the command gets the core limit Folio was started with, not Folio's own 0" {
+    hard=$(ulimit -H -c)
+    [[ $hard != 0 ]] || skip "core dumps are off here (hard limit 0)"
+    make-store
+    run --separate-stderr bash -c 'ulimit -S -c "$1" ; shift ; exec "$@"' _ "$hard" \
+        "$FOLIO" exec gh -- sh -c 'ulimit -c'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$hard" ]
+    # With a run again too.
+    run --separate-stderr bash -c 'ulimit -S -c "$1" ; shift ; exec "$@"' _ "$hard" \
+        "$FOLIO" exec --restart-on-failure gh -- sh -c 'ulimit -c'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$hard" ]
+}
