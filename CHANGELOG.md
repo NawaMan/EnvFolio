@@ -2,6 +2,8 @@
 
 User-visible changes to EnvFolio (Folio for short). Newest first.
 
+## Unreleased
+
 ## 2.5.0 — 2026-12-17
 
 ### Changed
