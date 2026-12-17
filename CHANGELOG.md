@@ -6,6 +6,14 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
 
 ### Changed
 
+- `--from` (`exec`, `shell`, `show`, `ls`) refuses an export file that is not yours, or that
+  others can write: where it is locked to a key, whose public half is no secret, whoever could put
+  a file of their own there would choose the values a command — a job started at boot — runs with.
+  `import` does not, as a file on a drive (exFAT on macOS, NTFS) shows as anyone's.
+  `folio rotate --help` and MANUAL [What ends it](MANUAL.md#what-ends-it) say that a running job
+  keeps a rotated value — a leaked one too — until it is started again; a HUP does not do it.
+  MANUAL [Started at boot](MANUAL.md#started-at-boot-with-no-one-there): who can open the file,
+  and who can replace it, `job.vars` or `job.sh`.
 - `folio exec --detach`: the `--log` is refused when it is a symbolic link, someone else's, or
   others can read or write it (`chmod 600 <file>`) — what the command prints may carry a value; a
   `--pid-file` when it is a symbolic link or someone else's. Checked before anything is read.

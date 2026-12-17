@@ -356,6 +356,13 @@ function is-own-file() {
     [[ -O $1 ]]
 }
 
+# Whether group or others can write file $1: a w in its `ls -lL` mode for either.
+function is-others-writable-file() {
+    local mode
+    mode=$(ls -lL "$1" 2>/dev/null) || return 1
+    [[ ${mode:5:1} == w || ${mode:8:1} == w ]]
+}
+
 # check-run-file <how> <log|pid> <file>: for exec --detach, before anything is read or asked —
 # die unless <file> is safe to write: never a symlink (it could lead anywhere), and, when it is
 # there, a regular file of the user's own. The log is made private (600) when it is new, and must
@@ -1943,6 +1950,20 @@ function resolve-export-file() {
     printf '%s\n' "${dir%/}/$file$EXPORT_SUFFIX"
 }
 
+# check-from-file <how> <file>: for --from, die unless the export <file> is the user's own and
+# no one else can write it. Its key is no secret where it is locked to a key: whoever can put a
+# file of their own there would choose the values a command runs with (a job started at boot).
+# Not for import: a person is there, and a file on a drive (exFAT on macOS, NTFS) shows as anyone's.
+function check-from-file() {
+    local how=$1 file=$2
+    is-own-file "$file" \
+        || die "$how: $file is not yours, so it is not used: copy it into a folder of yours" \
+               "(cp $file ~/ && chmod 600 ~/$(basename -- "$file"))."
+    ! is-others-writable-file "$file" \
+        || die "$how: other users can write $file, so it is not used: they could put a file of" \
+               "their own there. To make it yours alone:"$'\n'"    chmod 600 $file"
+}
+
 # check-export-file <file>: die unless <file> is there and named as an export.
 function check-export-file() {
     [[ -f $1 ]] || die "There is no file $1."
@@ -2235,6 +2256,7 @@ Options:
                       file is locked to; it is opened in a private temporary folder, removed when
                       folio is done. <export> is the file's path, ending in .folio, or a name in
                       $FOLIO_FILE_DIR: test is $FOLIO_FILE_DIR/test.folio.
+                      It must be yours, and no one else can write it.
   --file-passphrase-fd <n>
                       With --from: the file's passphrase, from the first line of file descriptor
                       <n>, instead of gpg's prompt.
@@ -2338,6 +2360,7 @@ Options:
                       file is locked to; it is opened in a private temporary folder, removed when
                       folio is done. <export> is the file's path, ending in .folio, or a name in
                       $FOLIO_FILE_DIR: test is $FOLIO_FILE_DIR/test.folio.
+                      It must be yours, and no one else can write it.
   --file-passphrase-fd <n>
                       With --from: the file's passphrase, from the first line of file descriptor
                       <n>, instead of gpg's prompt.
@@ -2847,6 +2870,8 @@ rest is kept. It prints the new value, or with --clip (a secret only), copies it
 which is cleared after 45 seconds (PASSWORD_STORE_CLIP_TIME).
 A name that is both a text and a secret needs its kind: `folio rotate text|secret <name>`.
 A name-based UUID (v3, v5) is always the same, so it is not rotated.
+A command already running with the old value keeps it: a `folio exec --restart`, --every or
+--cron job too, even after a HUP. Stop it and start it again (export a --from file again first).
 
 Options:
   -c, --clip          Copy the new secret to the clipboard; do not print it.
@@ -3190,6 +3215,7 @@ Options:
                       file is locked to; it is opened in a private temporary folder, removed when
                       folio is done. <export> is the file's path, ending in .folio, or a name in
                       $FOLIO_FILE_DIR: test is $FOLIO_FILE_DIR/test.folio.
+                      It must be yours, and no one else can write it.
   --file-passphrase-fd <n>
                       With --from: the file's passphrase, from the first line of file descriptor
                       <n>, instead of gpg's prompt.
@@ -3285,6 +3311,7 @@ Options:
                       file is locked to; it is opened in a private temporary folder, removed when
                       folio is done. <export> is the file's path, ending in .folio, or a name in
                       $FOLIO_FILE_DIR: test is $FOLIO_FILE_DIR/test.folio.
+                      It must be yours, and no one else can write it.
   --file-passphrase-fd <n>
                       With --from: the file's passphrase, from the first line of file descriptor
                       <n>, instead of gpg's prompt.
@@ -3610,6 +3637,7 @@ Options:
                       file is locked to; it is opened in a private temporary folder, removed when
                       folio is done. <export> is the file's path, ending in .folio, or a name in
                       $FOLIO_FILE_DIR: test is $FOLIO_FILE_DIR/test.folio.
+                      It must be yours, and no one else can write it.
   --file-passphrase-fd <n>
                       With --from: the file's passphrase, from the first line of file descriptor
                       <n>, instead of gpg's prompt.
@@ -4545,6 +4573,7 @@ Options:
                       temporary folder, removed before the command starts. <export> is the
                       file's path, ending in .folio, or a name in $FOLIO_FILE_DIR: test is
                       $FOLIO_FILE_DIR/test.folio.
+                      It must be yours, and no one else can write it.
   --file-passphrase-fd <n>
                       With --from: the file's passphrase, from the first line of file descriptor
                       <n>, e.g. --file-passphrase-fd 3 3< pass.txt.
@@ -4611,6 +4640,7 @@ Options:
                       than once. <entry> is then optional.
   --from <export>     Take the entries from a file made by `folio export`, as in `folio exec`:
                       a path ending in .folio, or a name in $FOLIO_FILE_DIR.
+                      It must be yours, and no one else can write it.
   --file-passphrase-fd <n>
                       With --from: the file's passphrase, from the first line of file descriptor <n>.
   --key-passphrase-fd <n>
@@ -4881,6 +4911,7 @@ function open-export-for() {
     local how=$1 file=$2 fd=$3 key_fd=${4:-} passphrase="" key_passphrase=""
     file=$(resolve-export-file "$file") || exit 1
     check-export-file "$file"
+    check-from-file "$how" "$file"
     if [[ -n $key_fd ]]; then
         check-passphrase-fd --key-passphrase-fd "$key_fd"
         read-passphrase-fd "$key_fd"

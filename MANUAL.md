@@ -3194,7 +3194,11 @@ Folio holds the values only while it runs. Whatever ends it — a reboot, an out
   `KillUserProcesses=yes`; most distributions leave it off). `loginctl enable-linger` keeps them.
 - **The terminal's end** does not end a `--detach`ed Folio. Without `--detach`, Folio ends with
   its terminal: run it in `tmux` or `screen` to keep it.
-- **A changed value** in the store does not reach the job until Folio is started again.
+- **A changed value** in the store does not reach the job until Folio is started again — a rotated
+  one neither, **a leaked one included**: the job goes on with the old value for as long as it
+  runs. A `kill -HUP` does not help, as it runs the command again with the same values. After you
+  rotate a value, stop the job (`kill <pid>`) and start it again; with `--from`, export the file
+  again first.
 
 ### Health checks
 
@@ -3262,6 +3266,17 @@ Anyone who can act as that machine's user can open `job.folio`, but it holds onl
 items, never the store or its key. Change a value: export it again. (Or name a passphrase file
 with [`FOLIO_STORE_PASSPHRASE_FILE`](#never-asked-on-a-machine-you-trust) — the whole store,
 then, for anyone who can read the file.)
+
+The machine's key has no passphrase, so what keeps the items is the file permissions alone:
+
+- **Who can open it.** Whoever can read that user's `~/.gnupg` and `job.folio` has the values.
+  Run the job as an account of its own, kept for it, with `~/.gnupg` at `700` and `job.folio` at
+  `600`.
+- **Who can replace it.** The machine's public key is no secret: anyone who has it can make a
+  `job.folio` of their own, that opens just as well, with values they chose. And `job.vars` says
+  which variables the job gets, `job.sh` what runs. So all three — and the folders they are in —
+  are that account's own and only it can write them. Folio refuses a `--from` file that is not
+  yours, or that others can write.
 
 ### What is exposed
 

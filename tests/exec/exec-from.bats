@@ -255,3 +255,41 @@ repack() {
     rm -rf "$good" "$bad"
     left-clean
 }
+
+@test "exec --from: a file others can write is refused before it is opened; import still takes it" {
+    make-export ; go-there
+    chmod 620 "$FILE"
+    run --separate-stderr "$FOLIO" exec --from "$FILE" --file-passphrase-fd 3 gh \
+        -- sh -c 'echo ran' 3< <(printf 'export pass\n')
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ $stderr == *"exec: other users can write $FILE, so it is not used"*"chmod 600 $FILE"* ]] || false
+    chmod 602 "$FILE"
+    run --separate-stderr "$FOLIO" show text --from "$FILE" --file-passphrase-fd 3 gh/user \
+        3< <(printf 'export pass\n')
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"show text: other users can write $FILE"* ]] || false
+    # Readable by others is fine: the file is locked.
+    chmod 644 "$FILE"
+    run --separate-stderr "$FOLIO" exec --from "$FILE" --file-passphrase-fd 3 gh \
+        -- sh -c 'echo "$GH_USER"' 3< <(printf 'export pass\n')
+    [ "$status" -eq 0 ]
+    [ "$output" = shared-user ]
+    # import is not checked: a file on a drive shows as anyone's.
+    chmod 666 "$FILE"
+    gpg --batch --passphrase '' --quick-generate-key "There <there@example.com>" default default never 2>/dev/null
+    run --separate-stderr "$FOLIO" import --all --key there@example.com --file-passphrase-fd 3 "$FILE" \
+        3< <(printf 'export pass\n')
+    [[ $stderr != *"so it is not used"* ]] || false
+}
+
+@test "check-from-file: an export file that is someone else's is refused, with how to copy it" {
+    : > "$FILE"
+    chmod 600 "$FILE"
+    run bash -c 'source "$1"; is-own-file() { return 1; }; check-from-file exec "$2"' _ "$FOLIO" "$FILE"
+    [ "$status" -eq 1 ]
+    [[ $output == *"exec: $FILE is not yours, so it is not used: copy it into a folder of yours"* ]] || false
+    [[ $output == *"chmod 600 ~/items.folio"* ]] || false
+    run bash -c 'source "$1"; check-from-file exec "$2"' _ "$FOLIO" "$FILE"
+    [ "$status" -eq 0 ]
+}
