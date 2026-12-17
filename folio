@@ -363,6 +363,43 @@ function is-others-writable-file() {
     [[ ${mode:5:1} == w || ${mode:8:1} == w ]]
 }
 
+# claim-pid-file <how> <file>: for exec --detach --pid-file, before anything is read or asked —
+# make <file> at once, holding this Folio's pid, so a second start with the same <file> sees a
+# Folio that still runs (this one, at its prompt) and is refused, until the background Folio
+# takes the file over. Made with noclobber (an exclusive create, as bash 3.2 has it too), so of two
+# starts only one makes it. One left by a Folio that ended is taken over: removed, then made again,
+# once. Two starts that find the same such file at the same instant can still both remove it — a
+# lock would need flock, which macOS has not. The claim goes when this Folio exits (on-exit).
+PID_CLAIM=""
+function claim-pid-file() {
+    local how=$1 file=$2 running try
+    for try in 1 2; do
+        if ( set -C ; printf '%s\n' "$$" > "$file" ) 2>/dev/null; then
+            PID_CLAIM=$file
+            trap on-exit EXIT
+            return 0
+        fi
+        [[ -f $file ]] || die "$how: cannot write the pid file $file."
+        running=""
+        read -r running < "$file" || true
+        if [[ $running =~ ^[0-9]+$ ]] && kill -0 "$running" 2>/dev/null; then
+            die "$how: $file says pid $running, which still runs. Stop it (kill $running), or name another --pid-file."
+        fi
+        (( try == 1 )) || break
+        rm -f -- "$file" 2>/dev/null
+    done
+    die "$how: cannot write the pid file $file, or another Folio took it just now."
+}
+
+# release-pid-claim: remove the pid file claim-pid-file made, unless the background Folio has it.
+function release-pid-claim() {
+    local pid=""
+    [[ -n $PID_CLAIM ]] || return 0
+    read -r pid < "$PID_CLAIM" 2>/dev/null || true
+    [[ $pid != "$$" ]] || rm -f -- "$PID_CLAIM"
+    PID_CLAIM=""
+}
+
 # check-run-file <how> <log|pid> <file>: for exec --detach, before anything is read or asked —
 # die unless <file> is safe to write: never a symlink (it could lead anywhere), and, when it is
 # there, a regular file of the user's own. The log is made private (600) when it is new, and must
@@ -4603,7 +4640,8 @@ Options:
                       when it is a symbolic link, not yours, or others can read or write it.
   --pid-file <file>   With --detach: write the background Folio's pid there, to stop it with
                       kill "$(cat <file>)"; removed when it ends. Refused when the pid in it
-                      still runs, or it is a symbolic link or not yours.
+                      still runs, or it is a symbolic link or not yours. Made at once, so a
+                      second start with it is refused while the first is still asking.
   -h, --help          Show this help and stop.
 HELP
 }
@@ -4766,16 +4804,7 @@ function exec-with-entries() {
         check-run-file "$how" log "$log_file"
         if [[ -n $pid_file ]]; then
             check-run-file "$how" pid "$pid_file"
-            local running=""
-            [[ ! -f $pid_file ]] || read -r running < "$pid_file" || true
-            if [[ $running =~ ^[0-9]+$ ]] && kill -0 "$running" 2>/dev/null; then
-                die "$how: $pid_file says pid $running, which still runs. Stop it (kill $running), or name another --pid-file."
-            fi
-            if [[ -e $pid_file ]]; then
-                [[ -f $pid_file && -w $pid_file ]] || die "$how: cannot write the pid file $pid_file."
-            else
-                [[ -w $(dirname -- "$pid_file") ]] || die "$how: cannot write the pid file $pid_file."
-            fi
+            claim-pid-file "$how" "$pid_file"
         fi
     fi
     # --debug and --confirm show the names on stderr: marked for that screen, not stdout's.
@@ -4892,7 +4921,9 @@ function exec-with-entries() {
         set -m
         ( run-again "$repeat" "$repeat_wait" "$run_name" 1 "$pid_file" "$@" ) < /dev/null >> "$log_file" 2>&1 &
         local detached=$!
+        # The claim becomes the background Folio's: its pid, and its EXIT trap removes the file.
         [[ -z $pid_file ]] || printf '%s\n' "$detached" > "$pid_file"
+        PID_CLAIM=""
         note "folio exec: runs in the background as pid $detached; its output and notes go to $(tilde-path "$log_file"). To stop it: kill $detached"
         exit 0
     fi
@@ -6893,7 +6924,7 @@ function start-fresh-passphrase() {
     # shellcheck disable=SC2086  # keygrips are hex, one word each
     forget-keygrips $grips || die "gpg-agent did not forget the store key's passphrase; nothing was done."
     FRESH_CACHED=" $(cached-keygrips | tr '\n' ' ')"
-    trap remove-now EXIT
+    trap on-exit EXIT
 }
 
 # forget-passphrases: have gpg-agent forget the store key's passphrase, and those of the keys it did
@@ -7181,7 +7212,13 @@ function set-gpg-tty() {
 REMOVE_ON_EXIT=() GPG_HOMES=()
 function remove-on-exit() {
     REMOVE_ON_EXIT+=("$@")
-    trap remove-now EXIT
+    trap on-exit EXIT
+}
+# on-exit: the EXIT trap — remove what remove-on-exit names (remove-now), and the pid file a start
+# that did not get to the background claimed (release-pid-claim).
+function on-exit() {
+    remove-now
+    release-pid-claim
 }
 # remove-now: remove them already — before an `exec`, after which no EXIT trap runs. With
 # --fresh-passphrase, gpg-agent forgets the passphrases then too.

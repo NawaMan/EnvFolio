@@ -2316,7 +2316,9 @@ folio exec: runs in the background as pid 4242; its output and notes go to ~/ser
   its end. A new log is made private (`600`). The command's stdin is `/dev/null`.
 - **`--pid-file <file>`** gets the background Folio's pid, and is removed when it ends. A pid file
   whose pid still runs is refused, before anything is read, so the same thing is not started
-  twice; one left by a Folio that ended is taken over.
+  twice; one left by a Folio that ended is taken over. Folio makes the file at once, with its own
+  pid, so a second start while the first is still at its passphrase prompt is refused too; a start
+  that stops there (cancelled, a wrong passphrase) removes it.
 - **To stop it:** `kill <pid>` (a TERM), or `kill "$(cat ~/server.pid)"`: the command gets a TERM,
   then Folio ends.
 - **To run it again now:** `kill -HUP <pid>` ends the run going on (a TERM to the command) and
@@ -3181,9 +3183,12 @@ A vars file keeps what the job gets to what it needs — every run gets every va
 started with:
 
 ```bash
-folio exec --secrets --vars server.vars --restart \
+folio exec --secrets --vars server.vars --restart --fresh-passphrase \
       --detach --log ~/server.log --pid-file ~/server.pid -- ./server
 ```
+
+[`--fresh-passphrase`](#leave-no-passphrase-behind) has gpg-agent forget the store key's passphrase
+as soon as the values are read, so nothing on the machine holds it while the job runs.
 
 ### What ends it
 
@@ -3285,6 +3290,10 @@ anything that runs as you (or as root) can read both, as it could read the comma
 environment with a plain `folio exec`. Nothing is written to a file, the log included, unless the
 command itself prints a value. The passphrase is not kept anywhere: Folio has no way to read the
 store again, and needs none.
+
+- **gpg-agent** is not Folio: it keeps the passphrase you typed for its usual time (10 minutes
+  after its last use, by default), as it does for any gpg command. Add `--fresh-passphrase` and it
+  forgets it as soon as the values are read — before the first run.
 
 - **The log** may still get a value the command prints, so Folio keeps it private: it makes a new
   one `600`, and refuses one that is a symbolic link, someone else's, or one others can read or

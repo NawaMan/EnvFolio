@@ -262,3 +262,58 @@ gone()     { ! kill -0 "$1" 2>/dev/null ; }
     pid=$(cat "$PID_FILE")
     grep -E '^Max core file size +0 ' "/proc/$pid/limits"
 }
+
+# A first start held at its passphrase step, until $SANDBOX/go is there: its store passphrase
+# comes on fd 4, from a process that waits for that file. Its pid in FIRST.
+start-held() {
+    "$FOLIO" exec --restart --detach --log "$LOG" --pid-file "$PID_FILE" --store-passphrase-fd 4 \
+        gh -- sh -c 'echo run >> "$RUNS" ; exec sleep 60' 3>&- \
+        4< <(exec 3>&- ; while [ -d "$SANDBOX" ] && [ ! -e "$SANDBOX/go" ]; do sleep 0.1; done
+             printf 'any\n') >/dev/null 2>&1 &
+    FIRST=$!
+}
+holds() { [[ -s $PID_FILE && $(cat "$PID_FILE") == "$1" ]] ; }
+
+@test "exec --detach: a second start is refused while the first is still at its passphrase step" {
+    start-held
+    # The first has the pid file before it reads anything.
+    wait-until holds "$FIRST"
+    run --separate-stderr "$FOLIO" exec --restart --detach --log "$LOG" --pid-file "$PID_FILE" \
+        gh -- sh -c 'echo second >> "$RUNS"' 3>&-
+    [ "$status" -eq 1 ]
+    [[ $stderr == *"$PID_FILE says pid $FIRST, which still runs"* ]] || false
+    # The first goes on, and the background Folio takes the file over.
+    touch "$SANDBOX/go"
+    wait-until lines-in "$RUNS" 1
+    [ "$(cat "$RUNS")" = run ]
+    wait-until gone "$FIRST"
+    [[ -s $PID_FILE && $(cat "$PID_FILE") != "$FIRST" ]] || false
+    kill -0 "$(cat "$PID_FILE")"
+}
+
+@test "exec --detach: a start stopped at its passphrase step leaves no pid file" {
+    start-held
+    wait-until holds "$FIRST"
+    kill -TERM "$FIRST"
+    wait-until gone "$FIRST"
+    touch "$SANDBOX/go"
+    [ ! -e "$PID_FILE" ]
+    [ ! -e "$RUNS" ]
+}
+
+@test "claim-pid-file: one claim of two; a pid file whose Folio ended is taken over" {
+    run bash -c 'source "$1"; claim-pid-file exec "$2" && cat "$2"' _ "$FOLIO" "$PID_FILE"
+    [ "$status" -eq 0 ]
+    # That Folio has ended: its pid file was released on exit.
+    [ ! -e "$PID_FILE" ]
+    echo 999999 > "$PID_FILE"
+    run bash -c 'source "$1"; claim-pid-file exec "$2"; [ "$(cat "$2")" = "$$" ] && echo claimed; trap - EXIT' \
+        _ "$FOLIO" "$PID_FILE"
+    [ "$output" = claimed ]
+    # Held by a pid that runs: refused, and left as it is.
+    echo "$$" > "$PID_FILE"
+    run bash -c 'source "$1"; claim-pid-file exec "$2"' _ "$FOLIO" "$PID_FILE"
+    [ "$status" -eq 1 ]
+    [ "$(cat "$PID_FILE")" = "$$" ]
+    PID_FILE=""
+}

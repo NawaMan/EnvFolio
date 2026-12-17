@@ -6,6 +6,11 @@ User-visible changes to EnvFolio (Folio for short). Newest first.
 
 ### Changed
 
+- `folio exec --detach --pid-file <file>`: the pid file is made at once, with an exclusive create,
+  so a second start with the same file is refused while the first is still at its passphrase
+  prompt (it could start too, and the last one won the file); a start that stops before going to
+  the background removes it. MANUAL: [Running unattended](MANUAL.md#running-unattended) adds
+  `--fresh-passphrase`, so gpg-agent forgets the passphrase once the values are read.
 - `--from` (`exec`, `shell`, `show`, `ls`) refuses an export file that is not yours, or that
   others can write: where it is locked to a key, whose public half is no secret, whoever could put
   a file of their own there would choose the values a command — a job started at boot — runs with.
